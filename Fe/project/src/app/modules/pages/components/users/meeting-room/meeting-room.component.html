@@ -1,4 +1,23 @@
-<div class="meet-container">
+<section *ngIf="!admitted" class="waiting-lobby" aria-labelledby="waiting-title">
+  <div class="waiting-card">
+    <i class="fas fa-user-clock" aria-hidden="true"></i>
+    <h1 id="waiting-title">Phòng chờ cuộc họp</h1>
+    <p>Mã phòng: <strong>{{ roomId }}</strong></p>
+    <p role="status">{{ admissionLabel }}</p>
+    <p>Camera, micro và nội dung cuộc họp chưa được kết nối khi bạn đang chờ.</p>
+    <p *ngIf="admission?.locked">Phòng đang khóa và không nhận yêu cầu mới.</p>
+    <form *ngIf="admission && admission.status !== 'PENDING' && admission.status !== 'APPROVED'"
+      (ngSubmit)="requestAdmission()">
+      <label *ngIf="admission.passcodeRequired" for="room-passcode">Mật mã phòng</label>
+      <input *ngIf="admission.passcodeRequired" id="room-passcode" name="roomPasscode" type="password"
+        autocomplete="off" maxlength="64" [(ngModel)]="roomPasscode" [disabled]="admissionBusy">
+      <button type="submit" [disabled]="admissionBusy || admission.locked">Gửi yêu cầu tham gia</button>
+    </form>
+    <p *ngIf="admissionError" class="ai-error" role="alert">{{ admissionError }}</p>
+    <button type="button" (click)="cancelAdmission()" [disabled]="admissionBusy">Hủy và về trang chính</button>
+  </div>
+</section>
+<div class="meet-container" *ngIf="admitted">
   <!-- Header -->
   <div class="meet-header">
     <div class="logo">
@@ -25,6 +44,31 @@
   </div>
 
   <!-- Main Content -->
+  <section *ngIf="showSecurity && canReviewWaiting" class="meeting-security" aria-label="Phòng chờ và bảo mật">
+    <div class="security-heading"><strong>Phòng chờ · {{ waitingPeople.length }} người</strong>
+      <button type="button" (click)="showSecurity = false" aria-label="Đóng phòng chờ">×</button></div>
+    <p *ngIf="!waitingPeople.length">Chưa có người chờ.</p>
+    <div class="waiting-person" *ngFor="let person of waitingPeople">
+      <span>{{ person.displayName }}<small>{{ person.requestedAt | date:'HH:mm:ss' }}</small></span>
+      <button type="button" [disabled]="securityBusy" (click)="reviewWaiting(person, true)">Duyệt</button>
+      <button type="button" [disabled]="securityBusy" (click)="reviewWaiting(person, false)">Từ chối</button>
+    </div>
+    <fieldset *ngIf="roleLabel(participantId) === 'Host' && admission" [disabled]="securityBusy">
+      <legend>Bảo mật cuộc họp</legend>
+      <label><input type="checkbox" [checked]="admission.waitingRoomEnabled"
+        (change)="updateSecurity($event.target.checked, admission.locked)"> Bật phòng chờ</label>
+      <label><input type="checkbox" [checked]="admission.locked"
+        (change)="updateSecurity(admission.waitingRoomEnabled, $event.target.checked)"> Khóa phòng (chặn yêu cầu mới)</label>
+      <p>Yêu cầu đang chờ vẫn có thể được duyệt. Tắt phòng chờ không tự duyệt yêu cầu cũ.</p>
+      <label for="new-room-passcode">Mật mã mới (6–64 ký tự)</label>
+      <input id="new-room-passcode" type="password" autocomplete="new-password" maxlength="64" [(ngModel)]="newPasscode">
+      <button type="button" [disabled]="newPasscode.length < 6"
+        (click)="updateSecurity(admission.waitingRoomEnabled, admission.locked, newPasscode)">Đặt mật mã</button>
+      <button type="button" *ngIf="admission.passcodeRequired"
+        (click)="updateSecurity(admission.waitingRoomEnabled, admission.locked, '')">Gỡ mật mã</button>
+    </fieldset>
+    <p *ngIf="admissionError" class="ai-error" role="alert">{{ admissionError }}</p>
+  </section>
   <div class="unmute-request" *ngIf="unmuteRequest" role="status">
     <span>{{ unmuteRequest }}</span>
     <button type="button" (click)="acceptUnmute()">Bật micro</button>
@@ -172,6 +216,10 @@
 
   <!-- Control Bar -->
   <div class="control-bar">
+    <button *ngIf="canReviewWaiting" type="button" class="control-btn" (click)="showSecurity = !showSecurity"
+      title="Phòng chờ và bảo mật" [attr.aria-expanded]="showSecurity">
+      <i class="fas fa-user-clock"></i><span>{{ waitingPeople.length }}</span>
+    </button>
     <div class="control-item">
       <button #participantsButton type="button" class="control-btn participants-trigger"
         (click)="toggleParticipants()" [class.active]="isParticipantsOpen"

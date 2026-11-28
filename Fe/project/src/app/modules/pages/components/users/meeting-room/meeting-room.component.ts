@@ -10,6 +10,7 @@ import { ToastrService } from 'ngx-toastr';
 import { ParticipantsService } from 'src/app/services/participants.service';
 import { MeetingAiService } from 'src/app/services/meeting-ai.service';
 import { Subscription } from 'rxjs';
+import { Admission, MeetingAdmissionService } from 'src/app/services/meeting-admission.service';
 
 declare global {
   interface MediaDevices {
@@ -23,6 +24,93 @@ declare global {
   styleUrls: ['./meeting-room.component.css']
 })
 export class MeetingRoomComponent implements OnInit, OnDestroy {
+  admitted = false;
+  admission: Admission = null;
+  waitingPeople: Admission[] = [];
+  admissionBusy = false;
+  admissionError = '';
+  roomPasscode = '';
+  newPasscode = '';
+  showSecurity = false;
+  securityBusy = false;
+  private admissionTimer: any;
+  private admissionPolling = false;
+  private connecting = false;
+
+  get canReviewWaiting(): boolean {
+    const role = this.roleLabel(this.participantId);
+    return role === 'Host' || role === 'Co-Host';
+  }
+  get admissionLabel(): string {
+    const labels = { PENDING: 'Đang chờ Host hoặc Co-Host chấp nhận.',
+      REJECTED: 'Yêu cầu đã bị từ chối. Bạn có thể thử lại sau một phút.',
+      EXPIRED: 'Yêu cầu đã hết thời gian chờ. Hãy gửi lại yêu cầu.',
+      APPROVED: 'Đã được chấp nhận. Đang kết nối…', CANCELLED: 'Bạn đã hủy yêu cầu.' };
+    return labels[this.admission && this.admission.status] || 'Xác nhận để gửi yêu cầu tham gia cuộc họp.';
+  }
+  private admissionFailure(err: any) {
+    this.admissionError = err.error?.message || 'Không kết nối được phòng chờ. Vui lòng thử lại.';
+    if (this.admitted) this.errorMessage = this.admissionError;
+  }
+  requestAdmission() {
+    if (this.admissionBusy || this.leaving) return;
+    this.admissionBusy = true;
+    this.admissionError = '';
+    this.admissionApi.request(this.roomId, this.roomPasscode).subscribe(value => {
+      this.admissionBusy = false;
+      this.roomPasscode = '';
+      this.admission = value;
+      if (value.status === 'APPROVED') this.connectWebSocket();
+    }, err => { this.admissionBusy = false; this.admissionFailure(err); });
+  }
+  private pollAdmission() {
+    if (this.leaving || this.admissionPolling) return;
+    this.admissionPolling = true;
+    this.admissionApi.status(this.roomId).subscribe(value => {
+      this.admissionPolling = false;
+      if (this.leaving) return;
+      this.admission = value;
+      if (!this.admitted && value.status === 'APPROVED') this.connectWebSocket();
+      if (this.admitted && this.canReviewWaiting) {
+        this.admissionApi.pending(this.roomId).subscribe(list => this.waitingPeople = list,
+          err => this.admissionFailure(err));
+      }
+    }, err => {
+      this.admissionPolling = false;
+      this.admissionFailure(err);
+      if (this.admitted && [401, 403, 404, 409].includes(err.status)) {
+        this.toast.error(this.admissionError);
+        this.finishExit();
+      }
+    });
+  }
+  cancelAdmission() {
+    if (this.admissionBusy) return;
+    if (!this.admission || !['PENDING', 'APPROVED'].includes(this.admission.status)) {
+      this.finishExit(); return;
+    }
+    this.admissionBusy = true;
+    this.admissionApi.cancel(this.roomId).subscribe(() => this.finishExit(), err => {
+      this.admissionBusy = false; this.admissionFailure(err);
+      if ([401, 403, 404, 409].includes(err.status)) this.finishExit();
+    });
+  }
+  reviewWaiting(person: Admission, approve: boolean) {
+    if (this.securityBusy) return;
+    this.securityBusy = true;
+    this.admissionApi.review(this.roomId, person.id, approve).subscribe(() => {
+      this.securityBusy = false; this.pollAdmission();
+    }, err => { this.securityBusy = false; this.admissionFailure(err); this.pollAdmission(); });
+  }
+  updateSecurity(waiting: boolean, locked: boolean, passcode?: string) {
+    if (this.securityBusy) return;
+    this.securityBusy = true;
+    this.admissionError = '';
+    this.admissionApi.settings(this.roomId, waiting, locked, passcode).subscribe(value => {
+      this.admission = value; this.newPasscode = ''; this.securityBusy = false;
+      this.toast.success('Đã cập nhật bảo mật phòng.');
+    }, err => { this.securityBusy = false; this.admissionFailure(err); });
+  }
   isAiOpen = false;
   aiInput = '';
   aiLoading = false;
@@ -142,7 +230,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     private participantsService: ParticipantsService,
     private meetingAi: MeetingAiService,
     private cdr: ChangeDetectorRef,
-    private router: Router
+    private router: Router,
+    private admissionApi: MeetingAdmissionService
   ) {
     this.participantId = this.jwtService.getName();
   }
@@ -155,14 +244,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     this.roomLink = `${window.location.origin}/pages/components/meeting-room/${this.roomId}`;
     console.log('Joining room:', this.roomId, 'with participantId:', this.participantId);
 
-    // Joining the room must not wait for the browser's camera permission dialog.
-    this.mediaReady = this.startWebRTC();
-    this.connectWebSocket();
-    await this.mediaReady;
-    if (this.leaving) {
-      this.localStream?.getTracks().forEach(track => track.stop());
-      return;
-    }
+    this.pollAdmission();
+    this.admissionTimer = setInterval(() => this.pollAdmission(), 3000);
 
   }
 
@@ -208,6 +291,10 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
         video: true,
         audio: true,
       });
+      if (this.leaving) {
+        this.localStream.getTracks().forEach(track => track.stop());
+        return;
+      }
       this.localStream.getAudioTracks().forEach(track => track.enabled = this.micEnabled);
       this.localStream.getVideoTracks().forEach(track => track.enabled = this.videoEnabled);
       const localVideo = document.getElementById('localVideo') as HTMLVideoElement;
@@ -394,7 +481,28 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     }
   }
 
-  connectWebSocket() {
+  async connectWebSocket() {
+    if (this.leaving || this.connecting || (this.ws && this.ws.readyState < WebSocket.CLOSING)) return;
+    this.connecting = true;
+    try {
+      const result = await this.admissionApi.ticket(this.roomId).toPromise();
+      if (this.leaving) return;
+      if (!this.admitted) {
+        this.admitted = true;
+        this.cdr.detectChanges();
+        this.mediaReady = this.startWebRTC();
+      }
+      this.openWebSocket(result.ticket);
+    } catch (err) {
+      this.admissionFailure(err);
+      if (this.admitted && [401, 403, 404, 409].includes(err.status)) {
+        this.toast.error(this.admissionError); this.finishExit();
+      }
+    }
+    finally { this.connecting = false; }
+  }
+
+  private openWebSocket(ticket: string) {
     if (this.leaving) return;
     this.chatHistoryLoaded = false;
     const socket = new WebSocket(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/signaling`);
@@ -419,7 +527,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
           roomId: this.roomId,
           senderId: this.participantId,
           type: 'new-participant',
-          token: this.jwtService.getToken(),
+          ticket,
         })
       );
       // Recover a missed initial snapshot and expose HTTP errors in the member panel.
@@ -1262,6 +1370,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     this.leaving = true;
     if (this.aiRequest) { this.aiRequest.unsubscribe(); }
     clearInterval(this.intervalId);
+    clearInterval(this.admissionTimer);
     clearInterval(this.heartbeatTimer);
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.rolesRefreshTimer);

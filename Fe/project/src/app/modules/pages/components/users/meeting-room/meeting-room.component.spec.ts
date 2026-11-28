@@ -13,7 +13,7 @@ describe('MeetingRoomComponent member flow', () => {
     participants: [{ userId: 1, userName: 'host', displayName: 'Host', role: 'HOST' }]
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     service = jasmine.createSpyObj('MeetingService', ['getRoles', 'getChatHistory', 'changeRoles', 'leaveMeeting']);
     service.getRoles.and.returnValue(of(state));
     service.getChatHistory.and.returnValue(of([]));
@@ -23,17 +23,23 @@ describe('MeetingRoomComponent member flow', () => {
     };
     spyOn(window, 'WebSocket').and.returnValue(socket);
     (window.WebSocket as any).OPEN = 1;
+    (window.WebSocket as any).CLOSING = 2;
     component = new MeetingRoomComponent(
       { getName: () => 'host', getToken: () => 'jwt' } as any,
       { snapshot: { paramMap: { get: () => 'room' } } } as any,
       service,
       jasmine.createSpyObj('toast', ['info', 'error', 'warning', 'success']),
+      { addParticipant: () => of({}) } as any,
+      {} as any,
       { detectChanges: () => {} } as any,
-      { navigate: () => {} } as any
+      { navigate: () => {} } as any,
+      { status: () => of({ status: 'APPROVED' }), ticket: () => of({ ticket: 'once' }),
+        pending: () => of([]) } as any
     );
     const media = new Promise<void>(resolve => resolveMedia = resolve);
     spyOn(component, 'startWebRTC').and.returnValue(media);
     initialization = component.ngOnInit();
+    await Promise.resolve();
   });
 
   afterEach(async () => {
@@ -47,7 +53,7 @@ describe('MeetingRoomComponent member flow', () => {
       `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/signaling`);
     socket.onopen();
     expect(JSON.parse(socket.send.calls.first().args[0])).toEqual({
-      roomId: 'room', senderId: 'host', type: 'new-participant', token: 'jwt'
+      roomId: 'room', senderId: 'host', type: 'new-participant', ticket: 'once'
     });
   });
 

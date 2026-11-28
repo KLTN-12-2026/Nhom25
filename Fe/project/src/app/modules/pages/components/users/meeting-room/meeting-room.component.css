@@ -614,3 +614,18 @@
   border-radius: 0.5rem;
   font-size: 0.875rem;
 }
+.waiting-lobby { min-height: 85vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: #f5f6fa; }
+.waiting-card { max-width: 540px; width: 100%; padding: 32px; background: white; border-radius: 16px; box-shadow: 0 8px 30px #172b4d18; text-align: center; }
+.waiting-card > i { font-size: 36px; color: #c53240; }
+.waiting-card h1 { font-size: 25px; margin: 18px 0; }
+.waiting-card button, .meeting-security button { border: 1px solid #c53240; border-radius: 6px; padding: 8px 12px; margin: 5px; background: white; color: #a51e31; cursor: pointer; }
+.waiting-card button:disabled, .meeting-security button:disabled { opacity: .5; cursor: default; }
+.waiting-card input, .meeting-security input[type=password] { display: block; width: 100%; border: 1px solid #bbb; padding: 9px; border-radius: 6px; }
+.meeting-security { position: absolute; z-index: 1100; top: 80px; right: 16px; width: min(430px, calc(100% - 32px)); max-height: calc(100vh - 180px); overflow: auto; padding: 18px; background: white; color: #222; border: 1px solid #ddd; border-radius: 12px; box-shadow: 0 8px 30px #0003; }
+.security-heading, .waiting-person { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.waiting-person { border-bottom: 1px solid #eee; padding: 8px 0; }
+.waiting-person span { flex: 1; overflow-wrap: anywhere; }
+.waiting-person small, .meeting-security label { display: block; }
+.meeting-security fieldset { margin-top: 16px; border-top: 1px solid #ddd; padding-top: 12px; }
+.meeting-security legend { font-size: 17px; }
+.meeting-security p { font-size: 13px; }
