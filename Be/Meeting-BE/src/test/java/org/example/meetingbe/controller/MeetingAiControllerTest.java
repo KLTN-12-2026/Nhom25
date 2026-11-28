@@ -19,7 +19,8 @@ class MeetingAiControllerTest {
     private final IParticipantsRepo participants = mock(IParticipantsRepo.class);
     private final MeetingNoteRepository notes = mock(MeetingNoteRepository.class);
     private final MeetingAiService ai = mock(MeetingAiService.class);
-    private final MeetingAiController controller = new MeetingAiController(meetings, users, participants, notes, ai);
+    private final MeetingAiController controller = new MeetingAiController(meetings, users, participants, notes, ai,
+            mock(org.example.meetingbe.service.meeting.MeetingResourceAccess.class));
 
     @Test void anonymousCannotCallProvider() {
         assertEquals(401, assertThrows(ResponseStatusException.class,

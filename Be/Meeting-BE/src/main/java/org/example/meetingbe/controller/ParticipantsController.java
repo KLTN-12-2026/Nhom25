@@ -59,8 +59,11 @@ public class ParticipantsController {
     public ResponseEntity<Page<Participants>> getPageContactTrue(
             @RequestParam(name = "page",defaultValue = "0") int page,
             @RequestParam(name = "size",defaultValue = "5") int size,
-            @RequestParam(name = "sort",defaultValue = "join_at,asc") String[] sort
+            @RequestParam(name = "sort",defaultValue = "join_at,asc") String[] sort, Authentication auth
     ) {
+        authenticatedName(auth);
+        if (auth.getAuthorities().stream().noneMatch(a -> "ADMIN".equals(a.getAuthority())))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         Sort.Direction direction = Sort.Direction.fromString(sort[1]);
         Pageable pageable = PageRequest.of(page, size, Sort.by(direction, sort[0]));
 
@@ -72,8 +75,10 @@ public class ParticipantsController {
             @RequestParam("userId") Long id,
             @RequestParam(name = "page",defaultValue = "0") int page,
             @RequestParam(name = "size",defaultValue = "5") int size,
-            @RequestParam(name = "sort",defaultValue = "leftAt,desc") String[] sort
+            @RequestParam(name = "sort",defaultValue = "leftAt,desc") String[] sort, Authentication auth
     ) {
+        User actor = userService.findByUserName(authenticatedName(auth));
+        if (actor == null || !actor.getId().equals(id)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         Sort.Direction direction = Sort.Direction.fromString(sort[1]);
         Pageable pageable = PageRequest.of(page, size, Sort.by(direction, sort[0]));
 

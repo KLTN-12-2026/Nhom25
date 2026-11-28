@@ -37,14 +37,17 @@ public class MeetingNoteController {
     private final IParticipantsRepo participants;
     private final MeetingNoteRepository notes;
     private final ChatMessageService chat;
+    private final org.example.meetingbe.service.meeting.MeetingResourceAccess access;
 
     public MeetingNoteController(IMeetingRepo meetings, IUserRepo users,
-                                 IParticipantsRepo participants, MeetingNoteRepository notes, ChatMessageService chat) {
+                                 IParticipantsRepo participants, MeetingNoteRepository notes, ChatMessageService chat,
+                                 org.example.meetingbe.service.meeting.MeetingResourceAccess access) {
         this.meetings = meetings;
         this.users = users;
         this.participants = participants;
         this.notes = notes;
         this.chat = chat;
+        this.access = access;
     }
 
     @GetMapping
@@ -179,6 +182,7 @@ public class MeetingNoteController {
     }
 
     private void requireAccess(Meeting meeting, User author) {
+        access.require(meeting, author);
         if (meeting == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }

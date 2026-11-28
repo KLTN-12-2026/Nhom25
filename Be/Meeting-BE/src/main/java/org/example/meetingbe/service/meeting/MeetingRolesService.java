@@ -27,17 +27,20 @@ public class MeetingRolesService {
     private final IMeetingRoleHistoryRepo history;
     private final TransactionTemplate transactions;
     private final MeetingRoomSessions sessions;
+    private final MeetingAdmissionService admission;
     @org.springframework.beans.factory.annotation.Autowired
     private org.example.meetingbe.service.rewards.MeetingRewardService rewards;
 
     public MeetingRolesService(IMeetingRepo meetings, IUserRepo users, IParticipantsRepo participants,
-            IMeetingRoleHistoryRepo history, TransactionTemplate transactions, MeetingRoomSessions sessions) {
+            IMeetingRoleHistoryRepo history, TransactionTemplate transactions, MeetingRoomSessions sessions,
+            MeetingAdmissionService admission) {
         this.meetings = meetings;
         this.users = users;
         this.participants = participants;
         this.history = history;
         this.transactions = transactions;
         this.sessions = sessions;
+        this.admission = admission;
     }
 
     private Meeting locked(String room) {
@@ -76,6 +79,7 @@ public class MeetingRolesService {
 
     private void active(Meeting meeting, User user) {
         open(meeting);
+        if (Boolean.TRUE.equals(user.getStatus())) throw error(HttpStatus.FORBIDDEN, "Tài khoản đã bị khóa.");
         if (!sessions.online(meeting.getCode(), user.getId()))
             throw error(HttpStatus.CONFLICT, "Người tham gia đã rời phòng hoặc mất kết nối.");
         Participants member = membership(meeting, user.getId());
@@ -145,6 +149,7 @@ public class MeetingRolesService {
                 Meeting meeting = locked(room);
                 open(meeting);
                 User actor = user(name);
+                admission.requireAdmission(meeting, actor);
                 joined(meeting, actor);
                 boolean returning = !sessions.online(room, actor.getId());
                 if (returning && meeting.getCreator().getId().equals(actor.getId())
@@ -219,6 +224,7 @@ public class MeetingRolesService {
                         case "REMOVE" -> {
                             Participants removed = membership(meeting, targetId);
                             removed.setRemoved(true);
+                            admission.revoke(meeting, targetId);
                             if (rewards != null) rewards.left(meeting, targetId);
                             removed.setLeftAt(LocalDateTime.now());
                             participants.save(removed);
@@ -286,6 +292,7 @@ public class MeetingRolesService {
                     advanceVersion(meeting);
                 }
                 markLeft(meeting, actor.getId());
+                admission.revoke(meeting, actor.getId());
             });
             absences.remove(room + ":" + actor.getId());
             sessions.closeUser(room, actor.getId());
@@ -300,6 +307,7 @@ public class MeetingRolesService {
         synchronized (sessions.lock(c.room())) {
             sessions.remove(sessionId);
             if (!sessions.online(c.room(), c.userId())) {
+                admission.disconnected(c.room(), c.userId());
                 transactions.executeWithoutResult(status -> {
                     if (rewards != null) rewards.left(locked(c.room()), c.userId());
                 });

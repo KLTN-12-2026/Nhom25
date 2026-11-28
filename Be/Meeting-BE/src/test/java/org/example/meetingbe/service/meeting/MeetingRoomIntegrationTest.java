@@ -12,6 +12,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import java.net.URI;
 import java.net.http.*;
@@ -25,8 +27,19 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class MeetingRoomIntegrationTest {
+    // A fresh schema per run: never alter the application's working database.
+    private static final String TEST_SCHEMA = "nhom25_test_" + UUID.randomUUID().toString().replace("-", "");
+    @DynamicPropertySource
+    static void isolatedDatabase(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", () -> "jdbc:mysql://localhost:3306/" + TEST_SCHEMA
+                + "?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true");
+        properties.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
+        properties.add("spring.jpa.show-sql", () -> "false");
+        properties.add("logging.level.root", () -> "WARN");
+    }
     @LocalServerPort int port;
     @Autowired IUserRepo users;
+    @Autowired org.example.meetingbe.repository.IMeetingRepo meetings;
     @Autowired JwtTokenProvider tokens;
     @Autowired MeetingRoomSessions sessions;
     @Autowired JdbcTemplate jdbc;
@@ -40,6 +53,8 @@ class MeetingRoomIntegrationTest {
     void cleanup() {
         if (room != null) sessions.closeUser(room, null);
         if (meetingId != null) {
+            jdbc.update("delete from meeting_access_audit where meeting_id = ?", meetingId);
+            jdbc.update("delete from meeting_join_request where meeting_id = ?", meetingId);
             jdbc.update("delete from meeting_note where meeting_id = ?", meetingId);
             jdbc.update("delete from meeting_role_history where meeting_id = ?", meetingId);
             jdbc.update("delete from participants where meeting_id = ?", meetingId);
@@ -74,11 +89,25 @@ class MeetingRoomIntegrationTest {
     private String path(String suffix) { return "/api/meetings/" + room + suffix; }
 
     private RoomClient join(User user) throws Exception {
+        HttpResponse<String> joined = request("POST", path("/join-requests"), token(user), Map.of());
+        assertEquals(200, joined.statusCode(), joined.body());
+        JsonNode admission = mapper.readTree(joined.body());
+        if ("PENDING".equals(admission.path("status").asText())) {
+            User currentHost = meetings.findById(meetingId).orElseThrow().getUser();
+            assertEquals(200, request("POST", path("/join-requests/" + admission.path("id").asLong() + "/approve"),
+                    token(currentHost), Map.of()).statusCode());
+        }
+        HttpResponse<String> issued = request("POST", path("/connection-ticket"), token(user), Map.of());
+        assertEquals(200, issued.statusCode(), issued.body());
+        return connect(mapper.readTree(issued.body()).path("ticket").asText());
+    }
+
+    private RoomClient connect(String ticket) throws Exception {
         RoomClient client = new RoomClient();
         client.socket = http.newWebSocketBuilder().header("Origin", "http://localhost:4200")
                 .buildAsync(URI.create("ws://localhost:" + port + "/signaling"), client).get(10, TimeUnit.SECONDS);
         client.socket.sendText(mapper.writeValueAsString(Map.of("type", "new-participant",
-                "roomId", room, "senderId", "forged-name", "token", token(user))), true).join();
+                "roomId", room, "senderId", "forged-name", "ticket", ticket)), true).join();
         return client;
     }
 
@@ -96,6 +125,48 @@ class MeetingRoomIntegrationTest {
     }
 
     @Test
+    void waitingRoomEnforcesAdmissionTicketsAndRevocation() throws Exception {
+        User creator = account(), guest = account();
+        HttpResponse<String> created = request("POST", "/api/meetings", token(creator), Map.of("title", "Admission integration fixture"));
+        assertEquals(200, created.statusCode(), created.body());
+        JsonNode value = mapper.readTree(created.body());
+        meetingId = value.path("id").asLong(); room = value.path("code").asText();
+        join(creator).await("meeting-roles-updated");
+        assertEquals(401, request("POST", path("/join-requests"), null, Map.of()).statusCode());
+        assertEquals(200, request("PATCH", path("/security"), token(creator),
+                Map.of("waitingRoomEnabled", true, "locked", false, "passcode", "test-secret")).statusCode());
+        assertEquals(403, request("POST", path("/join-requests"), token(guest), Map.of("passcode", "wrong")).statusCode());
+        HttpResponse<String> queued = request("POST", path("/join-requests"), token(guest), Map.of("passcode", "test-secret"));
+        assertEquals(200, queued.statusCode(), queued.body());
+        JsonNode pending = mapper.readTree(queued.body()); assertEquals("PENDING", pending.path("status").asText());
+        long id = pending.path("id").asLong();
+        assertEquals(403, request("POST", path("/connection-ticket"), token(guest), Map.of()).statusCode());
+        assertEquals(403, request("GET", path("/join-requests"), token(guest), null).statusCode());
+        assertEquals(403, request("POST", path("/join-requests/" + id + "/approve"), token(guest), Map.of()).statusCode());
+        assertEquals(403, request("GET", path("/note/chat"), token(guest), null).statusCode());
+        assertEquals(403, request("GET", "/api/meetingRecord/" + meetingId, token(guest), null).statusCode());
+        assertEquals(410, request("POST", "/api/" + room + "/join", token(guest), guest.getId()).statusCode());
+        java.util.function.Supplier<Integer> approve = () -> {
+            try { return request("POST", path("/join-requests/" + id + "/approve"), token(creator), Map.of()).statusCode(); }
+            catch (Exception e) { throw new CompletionException(e); }
+        };
+        CompletableFuture<Integer> first = CompletableFuture.supplyAsync(approve);
+        CompletableFuture<Integer> second = CompletableFuture.supplyAsync(approve);
+        assertEquals(List.of(200, 409), java.util.stream.Stream.of(first.get(), second.get()).sorted().toList());
+        HttpResponse<String> issued = request("POST", path("/connection-ticket"), token(guest), Map.of());
+        assertEquals(200, issued.statusCode(), issued.body());
+        String ticket = mapper.readTree(issued.body()).path("ticket").asText();
+        RoomClient participant = connect(ticket); participant.await("meeting-roles-updated");
+        connect(ticket).await("meeting-error");
+        assertEquals(200, request("GET", path("/note/chat"), token(guest), null).statusCode());
+        long version = state(creator).path("version").asLong();
+        assertEquals(200, action(creator, "REMOVE", guest, version).statusCode());
+        participant.await("meeting-command");
+        assertEquals(403, request("POST", path("/join-requests"), token(guest), Map.of("passcode", "test-secret")).statusCode());
+        assertEquals(403, request("GET", path("/note/chat"), token(guest), null).statusCode());
+    }
+
+    @Test
     void personalNoteCanBeCreatedUpdatedAndRead() throws Exception {
         User creator = account();
         String authorization = token(creator);
@@ -105,6 +176,8 @@ class MeetingRoomIntegrationTest {
         JsonNode createdRoom = mapper.readTree(created.body());
         meetingId = createdRoom.path("id").asLong();
         room = createdRoom.path("code").asText();
+
+        join(creator).await("meeting-roles-updated");
 
         HttpResponse<String> saved = request("PUT", path("/note"), authorization, Map.of("content", "First note"));
         assertEquals(200, saved.statusCode(), saved.body());
@@ -183,8 +256,7 @@ class MeetingRoomIntegrationTest {
         assertEquals(409, action(second, "TRANSFER_HOST", third, version - 1).statusCode());
         assertEquals(200, action(second, "REMOVE", third, version).statusCode());
         assertEquals("REMOVE", participant.await("meeting-command").path("action").asText());
-        RoomClient removed = join(third);
-        assertTrue(removed.await("meeting-error").path("message").asText().contains("xóa"));
+        assertEquals(403, request("POST", path("/connection-ticket"), token(third), Map.of()).statusCode());
         assertEquals(2, state(second).path("participants").size());
         assertEquals(200, action(second, "END", null, state(second).path("version").asLong()).statusCode());
         assertTrue(returnedCreator.awaitEnded().path("ended").asBoolean());

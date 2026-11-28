@@ -20,15 +20,18 @@ class WebSocketHandlerTest {
     private ChatMessageService chat;
     private WebSocketSession sender;
     private WebSocketSession receiver;
+    private MeetingAdmissionService admission;
+    private JwtTokenProvider jwt;
 
     @BeforeEach
     void setup() throws Exception {
         sessions = new MeetingRoomSessions(new ObjectMapper());
         roles = mock(MeetingRolesService.class);
-        JwtTokenProvider jwt = mock(JwtTokenProvider.class);
+        jwt = mock(JwtTokenProvider.class);
         when(jwt.validateToken("valid")).thenReturn(true);
         chat = mock(ChatMessageService.class);
-        handler = new WebSocketHandler(sessions, roles, jwt, new ObjectMapper(), chat);
+        admission = mock(MeetingAdmissionService.class);
+        handler = new WebSocketHandler(sessions, roles, jwt, new ObjectMapper(), chat, admission);
         sender = socket("sender");
         receiver = socket("receiver");
         sender.getAttributes().put("meetingToken", "valid");
@@ -40,6 +43,39 @@ class WebSocketHandlerTest {
         when(value.isOpen()).thenReturn(true);
         when(value.getAttributes()).thenReturn(new ConcurrentHashMap<>());
         return value;
+    }
+
+    @Test void legacyJwtAloneCannotBypassWaitingRoom() throws Exception {
+        handler.handleTextMessage(sender, new TextMessage(
+                "{\"type\":\"new-participant\",\"roomId\":\"room\",\"token\":\"valid\"}"));
+        verifyNoInteractions(roles, admission);
+        verify(sender).close(CloseStatus.POLICY_VIOLATION);
+    }
+
+    @Test void ticketIdentityOverridesClientIdentity() throws Exception {
+        when(admission.consumeTicket("ticket", "room")).thenReturn(new MeetingAdmissionService.Ticket("room", "real", "valid", 0));
+        org.example.meetingbe.model.User user = new org.example.meetingbe.model.User();
+        user.setId(1L); user.setUserName("real");
+        when(roles.join("room", "real", sender)).thenReturn(user);
+        handler.handleTextMessage(sender, new TextMessage(
+                "{\"type\":\"new-participant\",\"roomId\":\"room\",\"senderId\":\"host\",\"ticket\":\"ticket\"}"));
+        verify(roles).join("room", "real", sender);
+    }
+
+    @Test void revokedAccessCannotSendChat() throws Exception {
+        sessions.add("room", 1L, "member", sender);
+        doThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN))
+                .when(admission).checkConnection("room", "member");
+        handler.handleTextMessage(sender, new TextMessage("{\"type\":\"chat-message\",\"message\":\"hello\"}"));
+        verifyNoInteractions(chat);
+        verify(sender).close(CloseStatus.POLICY_VIOLATION);
+    }
+
+    @Test void unauthenticatedSocketTimesOut() throws Exception {
+        handler.afterConnectionEstablished(sender);
+        sender.getAttributes().put("admissionDeadline", java.time.Instant.now().minusSeconds(1));
+        handler.expireUnauthenticated();
+        verify(sender).close(CloseStatus.POLICY_VIOLATION);
     }
 
     @Test

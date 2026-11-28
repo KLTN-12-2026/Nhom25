@@ -15,17 +15,21 @@ import java.time.LocalDateTime;
 @RequestMapping("/api/meetingRecord")
 @CrossOrigin(origins = "http://localhost:4200/", allowedHeaders = "*")
 public class MeetingRecordController {
+    @Autowired private org.example.meetingbe.service.meeting.MeetingResourceAccess access;
     @Autowired
     IMeetingRecordingService meetingRecordingService;
     @GetMapping("/{meetingId}")
-    public ResponseEntity<MeetingRecording> findByMeetingId(@PathVariable("meetingId") Long id){
+    public ResponseEntity<MeetingRecording> findByMeetingId(@PathVariable("meetingId") Long id,
+            org.springframework.security.core.Authentication auth){
+        access.require(id, auth);
         MeetingRecording recording = meetingRecordingService.findByMeetingId(id);
         return recording == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(recording);
     }
 
     @PostMapping("/")
-    public MeetingRecording addNewRecord(@RequestBody MeetingRecordingDto meetingRecording){
-        System.out.println(meetingRecording.getMeetingId());
+    public MeetingRecording addNewRecord(@RequestBody MeetingRecordingDto meetingRecording,
+            org.springframework.security.core.Authentication auth){
+        access.require(meetingRecording.getMeetingId(), auth);
         return meetingRecordingService.addOrUpdateMeetingRecord(meetingRecording);
     }
 }

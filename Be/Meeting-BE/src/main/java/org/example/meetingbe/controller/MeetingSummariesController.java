@@ -20,19 +20,23 @@ public class MeetingSummariesController {
     private final IUserRepo users;
     private final IParticipantsRepo participants;
     private final GeminiMeetingService ai;
+    private final org.example.meetingbe.service.meeting.MeetingResourceAccess access;
     public MeetingSummariesController(IMeetingSummariesRepo summaries, IMeetingRepo meetings,
-            IUserRepo users, IParticipantsRepo participants, GeminiMeetingService ai) {
+            IUserRepo users, IParticipantsRepo participants, GeminiMeetingService ai,
+            org.example.meetingbe.service.meeting.MeetingResourceAccess access) {
         this.summaries = summaries;
         this.meetings = meetings;
         this.users = users;
         this.participants = participants;
         this.ai = ai;
+        this.access = access;
     }
     public record SummaryView(Long id, String summary, String transcript, LocalDateTime createdAt) {}
     private SummaryView view(MeetingSummaries value) {
         return new SummaryView(value.getId(), value.getSummary(), value.getTranscript(), value.getCreateAt());
     }
     private Meeting authorize(Long meetingId, Authentication auth) {
+        access.require(meetingId, auth);
         if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal()))
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập.");
         Meeting meeting = meetings.findById(meetingId).orElseThrow(() ->

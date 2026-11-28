@@ -13,6 +13,9 @@ import org.springframework.web.socket.*;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.util.*;
+import java.time.Instant;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,14 +27,37 @@ public class WebSocketHandler extends TextWebSocketHandler {
     private final JwtTokenProvider jwt;
     private final ObjectMapper mapper;
     private final ChatMessageService chat;
+    private final MeetingAdmissionService admission;
+    private final Map<String, WebSocketSession> unauthenticated = new ConcurrentHashMap<>();
+
+    @Override
+    public void afterConnectionEstablished(WebSocketSession socket) {
+        socket.setTextMessageSizeLimit(65536);
+        socket.getAttributes().put("admissionDeadline", Instant.now().plusSeconds(10));
+        unauthenticated.put(socket.getId(), socket);
+    }
+
+    @Scheduled(fixedDelay = 1000)
+    public void expireUnauthenticated() {
+        unauthenticated.forEach((id, socket) -> {
+            Instant deadline = (Instant) socket.getAttributes().get("admissionDeadline");
+            if (deadline != null && !deadline.isAfter(Instant.now()) && unauthenticated.remove(id, socket)) {
+                try { reject(socket, "Hết thời gian xác thực kết nối."); }
+                catch (java.io.IOException e) { log.debug("Unauthenticated socket already closed"); }
+                catch (Exception e) { log.debug("Cannot close unauthenticated socket"); }
+            }
+        });
+    }
 
     public WebSocketHandler(MeetingRoomSessions sessions, MeetingRolesService roles,
-                            JwtTokenProvider jwt, ObjectMapper mapper, ChatMessageService chat) {
+                            JwtTokenProvider jwt, ObjectMapper mapper, ChatMessageService chat,
+                            MeetingAdmissionService admission) {
         this.sessions = sessions;
         this.roles = roles;
         this.jwt = jwt;
         this.mapper = mapper;
         this.chat = chat;
+        this.admission = admission;
     }
 
     @Override
@@ -41,15 +67,21 @@ public class WebSocketHandler extends TextWebSocketHandler {
             String type = (String) signal.get("type");
             MeetingRoomSessions.Connection connection = sessions.get(socket.getId());
             if (connection == null) {
-                String token = (String) signal.get("token");
-                if (!"new-participant".equals(type) || token == null || !jwt.validateToken(token)) {
+                if (!"new-participant".equals(type)) {
                     reject(socket, "Vui lòng đăng nhập lại.");
                     return;
                 }
                 String room = (String) signal.get("roomId");
                 if (room == null || room.isBlank()) { reject(socket, "Thiếu mã phòng."); return; }
+                if (!(signal.get("ticket") instanceof String value) || value.isBlank()) {
+                    reject(socket, "Thiếu vé kết nối phòng."); return;
+                }
                 synchronized (sessions.lock(room)) {
-                    User user = roles.join(room, jwt.getUsernameFromToken(token), socket);
+                    MeetingAdmissionService.Ticket ticket = admission.consumeTicket((String) signal.get("ticket"), room);
+                    String token = ticket.jwt();
+                    if (token == null || !jwt.validateToken(token)) { reject(socket, "Phiên đăng nhập đã hết hạn."); return; }
+                    User user = roles.join(room, ticket.name(), socket);
+                    unauthenticated.remove(socket.getId());
                     socket.getAttributes().put("meetingToken", token);
                     for (MeetingRoomSessions.Connection other : sessions.inRoom(room))
                         if (!other.userId().equals(user.getId())) sessions.send(other, Map.of(
@@ -59,6 +91,7 @@ public class WebSocketHandler extends TextWebSocketHandler {
             }
             synchronized (sessions.lock(connection.room())) {
                 if (sessions.get(socket.getId()) == null) return;
+                admission.checkConnection(connection.room(), connection.userName());
                 sessions.touch(connection);
                 if (!jwt.validateToken((String) socket.getAttributes().get("meetingToken"))) {
                     reject(socket, "Phiên đăng nhập đã hết hạn.");
@@ -124,6 +157,7 @@ public class WebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
+        unauthenticated.remove(session.getId());
         roles.disconnected(session.getId());
     }
 

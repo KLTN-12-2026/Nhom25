@@ -39,7 +39,7 @@ class MeetingRolesServiceTest {
         when(manager.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
         sessions = new MeetingRoomSessions(new ObjectMapper());
         service = new MeetingRolesService(meetings, users, participants, history,
-                new TransactionTemplate(manager), sessions);
+                new TransactionTemplate(manager), sessions, mock(MeetingAdmissionService.class));
         for (long id = 1; id <= 4; id++) {
             User user = new User();
             user.setId(id);
@@ -74,6 +74,15 @@ class MeetingRolesServiceTest {
 
     private void connect(Long id, String sessionId) {
         sessions.add("room", id, accounts.get(id).getUserName(), socket(sessionId));
+    }
+
+    @Test
+    void lockedAccountCannotManageRoomButCanBeCleanedUp() {
+        accounts.get(3L).setStatus(true);
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> service.state("room", "user3")).getStatusCode().value());
+        assertDoesNotThrow(() -> service.leave("room", "user3", false));
+        assertNotNull(memberships.get(3L).getLeftAt());
     }
 
     @Test

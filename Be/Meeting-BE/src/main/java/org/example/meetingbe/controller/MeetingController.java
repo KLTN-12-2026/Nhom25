@@ -41,6 +41,7 @@ public class MeetingController {
 
     @PostMapping("/{roomId}/join")
     public void joinRoom(@PathVariable String roomId, @RequestBody Long userId) {
-        meetingService.addParticipant(roomId, userId);
+        throw new ResponseStatusException(HttpStatus.GONE,
+                "Hãy gửi yêu cầu tại /api/meetings/{code}/join-requests rồi kết nối bằng vé một lần.");
     }
 }

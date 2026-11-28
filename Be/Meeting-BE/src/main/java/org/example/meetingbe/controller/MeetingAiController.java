@@ -25,13 +25,16 @@ public class MeetingAiController {
     private final IParticipantsRepo participants;
     private final MeetingNoteRepository notes;
     private final MeetingAiService ai;
+    private final org.example.meetingbe.service.meeting.MeetingResourceAccess access;
     private final Cache<Long, AtomicBoolean> requests = Caffeine.newBuilder()
             .maximumSize(10000).expireAfterAccess(Duration.ofMinutes(5)).build();
 
     public MeetingAiController(IMeetingRepo meetings, IUserRepo users, IParticipantsRepo participants,
-                               MeetingNoteRepository notes, MeetingAiService ai) {
+                               MeetingNoteRepository notes, MeetingAiService ai,
+                               org.example.meetingbe.service.meeting.MeetingResourceAccess access) {
         this.meetings = meetings; this.users = users; this.participants = participants; this.ai = ai;
         this.notes = notes;
+        this.access = access;
     }
     public record Question(@NotBlank @Size(max = 2000) String question) {}
     public record Answer(String answer) {}
@@ -43,8 +46,10 @@ public class MeetingAiController {
         Meeting meeting = meetings.findByCode(code);
         if (meeting == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Phòng họp không tồn tại.");
         User user = users.findByUserName(auth.getName());
+        access.require(meeting, user);
         Participants member = user == null ? null : participants.findByUserIdAndMeetingId(user.getId(), meeting.getId());
-        if (member == null || member.getJoinAt() == null || member.getLeftAt() != null)
+        if (member == null || member.isRemoved() || member.getJoinAt() == null || member.getLeftAt() != null
+                || meeting.getEndTime() != null || Boolean.TRUE.equals(user.getStatus()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn cần tham gia phòng họp để hỏi AI.");
         AtomicBoolean busy = requests.get(user.getId(), id -> new AtomicBoolean());
         if (!busy.compareAndSet(false, true)) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
