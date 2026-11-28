@@ -8,6 +8,17 @@ import java.time.LocalDateTime;
 
 @Entity
 public class Meeting {
+    private Boolean waitingRoomEnabled = true;
+    private Boolean roomLocked = false;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String passcodeHash;
+
+    public boolean isWaitingRoomEnabled() { return waitingRoomEnabled == null || waitingRoomEnabled; }
+    public void setWaitingRoomEnabled(boolean value) { waitingRoomEnabled = value; }
+    public boolean isRoomLocked() { return Boolean.TRUE.equals(roomLocked); }
+    public void setRoomLocked(boolean value) { roomLocked = value; }
+    public String getPasscodeHash() { return passcodeHash; }
+    public void setPasscodeHash(String value) { passcodeHash = value; }
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
