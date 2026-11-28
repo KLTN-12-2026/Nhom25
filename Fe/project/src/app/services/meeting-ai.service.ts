@@ -8,7 +8,7 @@ export class MeetingAiService {
 
   ask(roomCode: string, question: string) {
     return this.http.post<{ answer: string }>(
-      `http://localhost:8080/api/meeting/rooms/${encodeURIComponent(roomCode)}/ai-chat`,
+      `/api/meeting/rooms/${encodeURIComponent(roomCode)}/ai-chat`,
       { question }, { headers: this.jwt.generateHeader() });
   }
 }

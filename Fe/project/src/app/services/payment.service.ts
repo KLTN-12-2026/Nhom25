@@ -6,7 +6,7 @@ import { Observable } from 'rxjs';
   providedIn: 'root'
 })
 export class PaymentService {
-  private API_PAYMENT = 'http://localhost:8080/api/payment'
+  private API_PAYMENT = '/api/payment'
 
   constructor(private http: HttpClient) { }
 

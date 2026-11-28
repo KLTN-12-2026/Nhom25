@@ -14,7 +14,7 @@ export interface MeetingAISummary {
 })
 export class MeetingSummariesService {
 
-  private url = 'http://localhost:8080/api/meeting';
+  private url = '/api/meeting';
   constructor(private http: HttpClient, private jwt: JwtService) { }
 
   getSummary(meetingId: number) {

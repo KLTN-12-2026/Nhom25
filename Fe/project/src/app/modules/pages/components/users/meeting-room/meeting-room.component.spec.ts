@@ -43,7 +43,8 @@ describe('MeetingRoomComponent member flow', () => {
   });
 
   it('joins before camera permission is resolved', () => {
-    expect(window.WebSocket).toHaveBeenCalledWith('ws://localhost:8080/signaling');
+    expect(window.WebSocket).toHaveBeenCalledWith(
+      `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/signaling`);
     socket.onopen();
     expect(JSON.parse(socket.send.calls.first().args[0])).toEqual({
       roomId: 'room', senderId: 'host', type: 'new-participant', token: 'jwt'

@@ -95,7 +95,7 @@ export class LoginComponent implements OnInit {
   }
 
   handleGoogleLogin(idToken: string): void {
-    this.http.post('http://localhost:8080/api/user/google', { idToken }).subscribe({
+    this.http.post('/api/user/google', { idToken }).subscribe({
       next: (res: any) => {
         this.jwtService.setToken(res.token);
         this.jwtService.setRoles(res.roles);

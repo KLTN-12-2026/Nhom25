@@ -14,9 +14,9 @@ export interface MeetingNoteEntry {
   providedIn: 'root'
 })
 export class MeetingService {
-  private apiUrl = 'http://localhost:8080/api';
+  private apiUrl = '/api';
 
-  private paticipantApiUrl = 'http://localhost:8080/api/participants';
+  private paticipantApiUrl = '/api/participants';
 
   constructor(private http: HttpClient, private jwt: JwtService) { }
 

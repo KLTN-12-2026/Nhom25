@@ -7,14 +7,14 @@ import { JwtService } from './jwt.service';
   providedIn: 'root'
 })
 export class ParticipantsService {
-  private API_CONTACT = 'http://localhost:8080/api/participants'
+  private API_CONTACT = '/api/participants'
   constructor(private http: HttpClient, private jwt: JwtService) { }
   addParticipant(userName: string, meetingCode: string) {
     const body = new URLSearchParams();
     body.set('userName', userName);
     body.set('meetingCode', meetingCode);
 
-    return this.http.post('http://localhost:8080/api/participants', body.toString(), {
+    return this.http.post('/api/participants', body.toString(), {
       headers: this.jwt.generateHeader().set('Content-Type', 'application/x-www-form-urlencoded')
     });
   }

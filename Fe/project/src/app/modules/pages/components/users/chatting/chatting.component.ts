@@ -66,7 +66,7 @@ export class ChattingComponent implements OnInit {
 
   connect() {
 
-    console.log('Attempting to connect to WebSocket at http://localhost:8080/ws with username:', this.user.userName);
+    console.log('Attempting to connect to WebSocket at /ws with username:', this.user.userName);
     this.websocketService.connect(this.user.userName);  // Call the WebSocket service to connect
   }
 

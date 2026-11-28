@@ -5,7 +5,7 @@ import { Injectable } from '@angular/core';
   providedIn: 'root'
 })
 export class MeetingRecordService {
-  private API_MEETING_RECORD = 'http://localhost:8080/api/meetingRecord/';
+  private API_MEETING_RECORD = '/api/meetingRecord/';
 
   constructor(private http: HttpClient) { }
 

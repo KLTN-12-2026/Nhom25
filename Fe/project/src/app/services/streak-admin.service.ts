@@ -8,7 +8,7 @@ import { environment } from 'src/environments/environment';
 })
 export class StreakAdminService {
   // Nếu environment không có apiUrl, đổi thành 'http://localhost:8081/api/admin/streak'
-  private baseUrl = `${(environment as any).apiUrl || 'http://localhost:8080'}/api/admin/streak`;
+  private baseUrl = `${(environment as any).apiUrl || ''}/api/admin/streak`;
 
   constructor(private http: HttpClient) { }
 

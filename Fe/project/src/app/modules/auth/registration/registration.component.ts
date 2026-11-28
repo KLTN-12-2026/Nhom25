@@ -116,7 +116,7 @@ export class RegistrationComponent implements OnInit {
   }
 
   handleGoogleLogin(idToken: string): void {
-    this.http.post('http://localhost:8080/api/user/google', { idToken }).subscribe({
+    this.http.post('/api/user/google', { idToken }).subscribe({
       next: (res: any) => {
         // console.log('Google login success:', res);
         this.jwtService.setToken(res.token);

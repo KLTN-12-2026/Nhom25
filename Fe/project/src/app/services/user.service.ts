@@ -14,7 +14,7 @@ import { User } from '../models/User';
   providedIn: 'root'
 })
 export class UserService {
-  private API_URL = 'http://localhost:8080/api/user/';
+  private API_URL = '/api/user/';
 
 
   private httpOptions: any;
@@ -22,9 +22,7 @@ export class UserService {
     this.httpOptions = {
       headers: new HttpHeaders({
         'Content-Type': 'application/json'
-      }),
-      'Access-Control-Allow-Origin': 'http://localhost:4200/',
-      'Access-Control-Allow-Methods': 'GET,PUT,POST,DELETE,PATCH,OPTIONS'
+      })
     };
   }
 

@@ -397,7 +397,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   connectWebSocket() {
     if (this.leaving) return;
     this.chatHistoryLoaded = false;
-    const socket = new WebSocket('ws://localhost:8080/signaling');
+    const socket = new WebSocket(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/signaling`);
     this.ws = socket;
 
     this.ws.onopen = () => {

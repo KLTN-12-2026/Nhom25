@@ -7,15 +7,13 @@ import { Observable } from 'rxjs';
   providedIn: 'root'
 })
 export class ScheduleService {
-  private API_URL = 'http://localhost:8080/api/schedule/';
+  private API_URL = '/api/schedule/';
   private httpOptions: any;
     constructor(private httpClient: HttpClient, private router: Router) {
       this.httpOptions = {
         headers: new HttpHeaders({
           'Content-Type': 'application/json'
-        }),
-        'Access-Control-Allow-Origin': 'http://localhost:4200/',
-        'Access-Control-Allow-Methods': 'GET,PUT,POST,DELETE,PATCH,OPTIONS'
+        })
       };
     }
 

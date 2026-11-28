@@ -12,7 +12,7 @@ export class StreakManagementComponent implements OnInit {
     this.error = e.status === 401 ? 'Phiên đăng nhập không hợp lệ. Vui lòng đăng xuất và đăng nhập lại.'
       : e.status === 403 ? 'Tài khoản không có quyền quản trị điểm thưởng.'
       : e.status === 404 ? 'Backend chưa có API điểm thưởng mới. Hãy khởi động lại backend từ source đã cập nhật.'
-      : e.status === 0 ? 'Không kết nối được API điểm thưởng. Kiểm tra backend tại localhost:8080.'
+      : e.status === 0 ? 'Không kết nối được API điểm thưởng. Kiểm tra backend và proxy /api.'
       : e.name === 'TimeoutError' ? 'API điểm thưởng phản hồi quá lâu. Kiểm tra backend rồi bấm Tải lại dữ liệu.'
       : e.error?.message || 'Không tải/lưu được dữ liệu điểm thưởng. Kiểm tra log backend rồi thử lại.';
   }

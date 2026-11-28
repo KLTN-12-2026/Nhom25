@@ -20,7 +20,7 @@ export class ResultPayComponent implements OnInit {
   ngOnInit(): void {
     const params = this.route.snapshot.queryParams;
     const httpParams = new HttpParams({ fromObject: params });
-    this.http.get<boolean>('http://localhost:8080/api/payment/vnpay-payment', { params: httpParams})
+    this.http.get<boolean>('/api/payment/vnpay-payment', { params: httpParams})
       .subscribe(
             next => {
               if(next == true){

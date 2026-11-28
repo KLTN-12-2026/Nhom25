@@ -6,7 +6,7 @@ import { JwtService } from './jwt.service';
 import { timeout } from 'rxjs/operators';
 @Injectable({providedIn: 'root'})
 export class MeetingRewardsService {
-  private base = `${(environment as any).apiUrl || 'http://localhost:8080'}/api/rewards`;
+  private base = `${(environment as any).apiUrl || ''}/api/rewards`;
   changed = new Subject<void>();
   constructor(private http: HttpClient, private jwt: JwtService) {}
   private get options() { return {headers: this.jwt.generateHeader()}; }

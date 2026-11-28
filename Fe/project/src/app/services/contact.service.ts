@@ -9,7 +9,7 @@ import { HttpParams } from '@angular/common/http';
   providedIn: 'root'
 })
 export class ContactService {
-  private API_CONTACT = 'http://localhost:8080/api/page'
+  private API_CONTACT = '/api/page'
 
   constructor(private http: HttpClient) { }
 

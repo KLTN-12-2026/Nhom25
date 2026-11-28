@@ -7,7 +7,7 @@ import { environment } from 'src/environments/environment';
   providedIn: 'root'
 })
 export class StreakClientService {
-  private baseUrl = `${(environment as any).apiUrl || 'http://localhost:8080'}/api/client/streak`;
+  private baseUrl = `${(environment as any).apiUrl || ''}/api/client/streak`;
 
   constructor(private http: HttpClient) { }
 

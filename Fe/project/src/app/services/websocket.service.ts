@@ -21,7 +21,7 @@ export class WebsocketService {
 
   connect (username:string){
 
-    const socket = new SockJS('http://localhost:8080/ws');  // Initialize the SockJS WebSocket connection to the server
+    const socket = new SockJS('/ws');  // Initialize the SockJS WebSocket connection to the server
 
     // Configure the STOMP client with connection details
     this.stompClient = new Client({
