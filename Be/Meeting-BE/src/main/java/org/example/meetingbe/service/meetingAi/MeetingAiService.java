@@ -22,7 +22,7 @@ public class MeetingAiService {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     public MeetingAiService(ObjectMapper mapper, @Value("${app.ai.api-key:}") String key,
-            @Value("${app.ai.model:gemini-3.5-flash}") String model,
+            @Value("${app.ai.model:gemini-3.5-flash-lite}") String model,
             @Value("classpath:ai/project-knowledge.txt") Resource resource) throws IOException {
         this.mapper = mapper; this.key = key; this.model = model;
         try (var stream = resource.getInputStream()) {
@@ -34,6 +34,11 @@ public class MeetingAiService {
         if (key.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                 "Chưa cấu hình AI. Hãy đặt GEMINI_API_KEY cho backend.");
         String instructions = """
+                QUY TAC UU TIEN VE NGUON THONG TIN:
+                0. Bat ky cau hoi nao ve DTU MEET, trang/luong/tinh nang/huong dan su dung deu la trong pham vi (inScope=true), ke ca hoi khong dau, viet sai chinh ta nhe, hoac noi cach khac. Neu tinh nang chua co, tra loi ro chua ho tro va neu tinh nang gan nhat; khong tu choi nhu cau hoi ngoai pham vi.
+                1. Neu cau hoi hoi ve DTU MEET, tinh nang, cach su dung, cach thao tac hoac quy tac cua ung dung, chi tra loi dua tren TAI LIEU DU AN ben duoi. Bo qua savedNote va noteHistory hoan toan, ke ca khi ghi chu co chu de giong cau hoi. Khong mo dau bang "Theo ghi chu cua ban" cho nhom cau hoi nay.
+                2. Chi dung savedNote/noteHistory khi nguoi dung noi ro dang hoi ve ghi chu ca nhan, noi dung da ghi, hoac lich su ghi chu. Khi do moi mo dau bang "Theo ghi chu cua ban".
+                3. Neu hoi cach dung mot chuc nang, huong dan tung buoc ngan gon theo TAI LIEU DU AN. Neu tai lieu khong noi ro thao tac tren giao dien, noi ro dieu da xac nhan va khong tu bia nut/menu.
                 Bạn là trợ lý DTU MEET. Trả lời ngắn gọn bằng tiếng Việt.
                 Trả lời về DTU MEET dựa trên TÀI LIỆU hoặc dựa trên ghi chú cá nhân đã lưu:
                 savedNote là ghi chú đầu tiên trong phòng hiện tại, noteHistory là các đoạn trích từ những ghi chú khác.
@@ -52,8 +57,11 @@ public class MeetingAiService {
                 "inScope", Map.of("type", "BOOLEAN"), "answer", Map.of("type", "STRING")),
                 "required", List.of("inScope", "answer"));
         try {
+            boolean asksAboutPersonalNotes = asksAboutPersonalNotes(question);
             String userInput = mapper.writeValueAsString(Map.of(
-                    "question", question, "savedNote", note, "noteHistory", history));
+                    "question", question,
+                    "savedNote", asksAboutPersonalNotes ? note : "",
+                    "noteHistory", asksAboutPersonalNotes ? history : List.of()));
             Map<String, Object> body = Map.of(
                     "systemInstruction", Map.of("parts", List.of(Map.of("text", instructions))),
                     "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", userInput)))),
@@ -93,5 +101,15 @@ public class MeetingAiService {
         String answer = result.path("answer").asText().trim();
         if (answer.isEmpty() || answer.length() > 12000) throw new IOException("Invalid answer length");
         return answer;
+    }
+
+    private boolean asksAboutPersonalNotes(String question) {
+        String normalized = question.toLowerCase(Locale.ROOT);
+        boolean mentionsNotes = normalized.contains("ghi chú") || normalized.contains("note");
+        boolean refersToPersonalContent = List.of("của tôi", "của mình", "của em", "đã lưu",
+                "tôi đã ghi", "mình đã ghi", "tôi ghi gì", "mình ghi gì", "theo ghi chú",
+                "lịch sử ghi chú", "nội dung tôi ghi", "nội dung mình ghi")
+                .stream().anyMatch(normalized::contains);
+        return mentionsNotes && refersToPersonalContent;
     }
 }

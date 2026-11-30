@@ -19,7 +19,7 @@ public class GeminiMeetingService {
     private final String model;
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
     public GeminiMeetingService(ObjectMapper mapper, @Value("${app.ai.api-key:}") String key,
-                                @Value("${app.ai.model:gemini-3.5-flash}") String model) {
+                                @Value("${app.ai.model:gemini-3.5-flash-lite}") String model) {
         this.mapper = mapper;
         this.key = key;
         this.model = model;
