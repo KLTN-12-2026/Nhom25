@@ -43,6 +43,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   isChatOpen: boolean = false;
   hasNewMessages: boolean = false;
   isRecording: boolean = false;
+  recordingBusy = false;
 
   // --- Biến quản lý hỏi ghi hình & lưu video khi rời phòng ---
   showRecordStartPrompt: boolean = false;
@@ -79,6 +80,11 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   errorMessage: string | null = null;
   private disconnectedPeers: Set<string> = new Set();
   private recorder: RecordRTC | null = null;
+  private recordingCapture: MediaStream | null = null;
+  private recordingAudioContext: AudioContext | null = null;
+  private recordingAudioOutput: MediaStreamAudioDestinationNode | null = null;
+  private recordingAudioSources = new Map<MediaStreamTrack, MediaStreamAudioSourceNode>();
+  private stoppingRecording: Promise<Blob | null> | null = null;
   @ViewChild('chatMessages') chatMessagesContainer!: ElementRef;
 
   constructor(
@@ -247,6 +253,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       this.localStream.getVideoTracks().forEach(track => track.enabled = this.videoEnabled);
       const localVideo = document.getElementById('localVideo') as HTMLVideoElement;
       localVideo.srcObject = this.localStream;
+      this.syncRecordingAudio();
     } catch (err) {
       if (this.leaving) return;
       console.error('Error accessing media devices:', err);
@@ -312,9 +319,6 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   stopScreenShare() {
     this.screenRequestVersion++;
     if (this.screenStream) {
-      if (this.isRecording) {
-        this.stopRecording(false);
-      }
       this.screenStream.getTracks().forEach(track => track.stop());
       this.screenStream = null;
       this.isScreenSharing = false;
@@ -340,84 +344,157 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     }
   }
 
-  startRecording() {
-    if (!this.localStream && !this.screenStream) {
-      this.errorMessage = 'Không có luồng video hoặc âm thanh để ghi. Vui lòng bật camera/microphone hoặc chia sẻ màn hình.';
+  async startRecording(): Promise<void> {
+    if (this.leaving || this.recordingBusy || this.recorder || this.showSaveRecordModal) return;
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      this.errorMessage = 'Trình duyệt không hỗ trợ quay cửa sổ cuộc họp.';
       this.cdr.detectChanges();
       return;
     }
 
+    this.recordingBusy = true;
+    this.errorMessage = null;
     try {
-      let stream: MediaStream;
-      let audioStream: MediaStream | null = null;
-
-      if (this.localStream) {
-        audioStream = new MediaStream(this.localStream.getAudioTracks());
+      const capture = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      if (this.leaving) {
+        capture.getTracks().forEach(track => track.stop());
+        return;
+      }
+      this.recordingCapture = capture;
+      const videoTrack = capture.getVideoTracks()[0];
+      if (!videoTrack) {
+        throw new Error('No live display video track');
+      }
+      const settings = videoTrack.getSettings() as MediaTrackSettings & { displaySurface?: string };
+      if (settings.displaySurface === 'monitor') {
+        this.errorMessage = 'Hãy chọn cửa sổ hoặc tab cuộc họp để ghi.';
+        this.releaseRecordingCapture();
+        return;
       }
 
-      if (this.isScreenSharing && this.screenStream) {
-        stream = new MediaStream([
-          ...this.screenStream.getVideoTracks(),
-          ...(audioStream ? audioStream.getAudioTracks() : this.screenStream.getAudioTracks())
-        ]);
-      } else if (this.localStream) {
-        stream = new MediaStream([
-          ...this.localStream.getVideoTracks(),
-          ...this.localStream.getAudioTracks()
-        ]);
-      } else {
-        throw new Error('No valid stream available for recording');
+      const audioContext = new AudioContext();
+      this.recordingAudioContext = audioContext;
+      const audioOutput = audioContext.createMediaStreamDestination();
+      this.recordingAudioOutput = audioOutput;
+      this.syncRecordingAudio();
+      await audioContext.resume();
+      if (this.leaving) {
+        this.releaseRecordingCapture();
+        return;
+      }
+      if (videoTrack.readyState === 'ended') {
+        throw new Error('Display capture ended before recording started');
       }
 
-      this.recordedBlob = null;
-
-      this.recorder = new RecordRTC(stream, {
+      const stream = new MediaStream([videoTrack, ...audioOutput.stream.getAudioTracks()]);
+      const recorder = new RecordRTC(stream, {
         type: 'video',
         mimeType: 'video/webm;codecs=vp8,opus',
-        disableLogs: false,
         timeSlice: 1000,
-        videoBitsPerSecond: 128000,
+        videoBitsPerSecond: 2500000,
         audioBitsPerSecond: 128000,
       });
-
-      this.recorder.startRecording();
+      recorder.startRecording();
+      this.recorder = recorder;
+      videoTrack.onended = () => this.stopRecording();
       this.isRecording = true;
-      this.toast.info('Đang ghi hình cuộc họp 🔴', '', { timeOut: 2500 });
-      this.cdr.detectChanges();
+      this.toast.info('Đang ghi hình cuộc họp.');
     } catch (err) {
-      console.error('Error starting recording:', err);
-      this.errorMessage = 'Không thể bắt đầu ghi. Vui lòng kiểm tra quyền truy cập và thử lại.';
-      this.cdr.detectChanges();
+      this.releaseRecordingCapture();
+      if (!this.leaving && err.name !== 'NotAllowedError' && err.name !== 'AbortError') {
+        console.error('Error starting meeting recording:', err);
+        this.errorMessage = 'Không thể ghi cửa sổ cuộc họp. Vui lòng thử lại.';
+      }
+    } finally {
+      this.recordingBusy = false;
+      if (!this.leaving) this.cdr.detectChanges();
     }
   }
 
-  stopRecording(askToSave: boolean = true): Promise<Blob | null> {
-    return new Promise((resolve) => {
-      if (this.recorder && this.isRecording) {
-        this.recorder.stopRecording(() => {
-          const blob = this.recorder!.getBlob();
-          this.recordedBlob = blob;
-          this.recorder = null;
-          this.isRecording = false;
-          if (askToSave) {
-            this.showSaveRecordModal = true;
-          }
-          this.cdr.detectChanges();
-          resolve(blob);
-        });
-      } else {
-        this.isRecording = false;
-        this.cdr.detectChanges();
-        resolve(this.recordedBlob);
+  private syncRecordingAudio(): void {
+    const context = this.recordingAudioContext;
+    const output = this.recordingAudioOutput;
+    if (!context || !output) return;
+
+    const tracks = new Set(this.localStream?.getAudioTracks() || []);
+    this.peerConnections.forEach(connection => {
+      connection.getReceivers().forEach(({ track }) => {
+        if (track?.kind === 'audio') tracks.add(track);
+      });
+    });
+
+    this.recordingAudioSources.forEach((source, track) => {
+      if (!tracks.has(track) || track.readyState === 'ended') {
+        source.disconnect();
+        this.recordingAudioSources.delete(track);
       }
+    });
+    tracks.forEach(track => {
+      if (track.readyState !== 'live' || this.recordingAudioSources.has(track)) return;
+      const source = context.createMediaStreamSource(new MediaStream([track]));
+      source.connect(output);
+      this.recordingAudioSources.set(track, source);
     });
   }
 
-  toggleRecording() {
+  private releaseRecordingCapture(): void {
+    this.recordingCapture?.getTracks().forEach(track => {
+      track.onended = null;
+      track.stop();
+    });
+    this.recordingCapture = null;
+    this.recordingAudioSources.forEach(source => source.disconnect());
+    this.recordingAudioSources.clear();
+    this.recordingAudioOutput?.stream.getTracks().forEach(track => track.stop());
+    this.recordingAudioOutput = null;
+    this.recordingAudioContext?.close().catch(err => console.error('Error closing recording audio:', err));
+    this.recordingAudioContext = null;
+  }
+
+  stopRecording(askToSave: boolean = true): Promise<Blob | null> {
+    if (this.stoppingRecording) return this.stoppingRecording;
+    const recorder = this.recorder;
+    if (!recorder || !this.isRecording) return Promise.resolve(this.recordedBlob);
+
+    this.isRecording = false;
+    this.recordingBusy = true;
+    const completion = new Promise<Blob | null>(resolve => {
+      try {
+        recorder.stopRecording(() => {
+          try {
+            const blob = recorder.getBlob();
+            resolve(blob && blob.size ? blob : null);
+          } catch (err) {
+            console.error('Cannot read meeting recording:', err);
+            resolve(null);
+          }
+        });
+      } catch (err) {
+        console.error('Cannot finalize meeting recording:', err);
+        resolve(null);
+      }
+    });
+    this.stoppingRecording = completion.then(blob => {
+      this.recorder = null;
+      this.releaseRecordingCapture();
+      this.recordedBlob = blob;
+      this.recordingBusy = false;
+      this.stoppingRecording = null;
+      if (!this.leaving) {
+        if (!blob) this.errorMessage = 'Không thể hoàn tất bản ghi cuộc họp.';
+        if (askToSave && blob) this.showSaveRecordModal = true;
+        this.cdr.detectChanges();
+      }
+      return blob;
+    });
+    return this.stoppingRecording;
+  }
+
+  toggleRecording(): void {
     if (this.isRecording) {
-      this.stopRecording(true);
+      void this.stopRecording();
     } else {
-      this.startRecording();
+      void this.startRecording();
     }
   }
 
@@ -686,6 +763,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     if (peerConnection) {
       peerConnection.close();
       this.peerConnections.delete(peerId);
+      this.syncRecordingAudio();
     }
     this.signalQueue.delete(peerId);
     this.pendingIceCandidates.delete(peerId);
@@ -805,6 +883,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     peerConnection.ontrack = (e) => {
       if (this.disconnectedPeers.has(peerId)) return;
 
+      this.syncRecordingAudio();
       if (e.streams && e.streams[0]) {
         const remoteStream = e.streams[0];
         let videoElement = document.getElementById(`peerVideo-${peerId}`) as HTMLVideoElement;
@@ -880,6 +959,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     if (peerConnection) {
       peerConnection.close();
       this.peerConnections.delete(peerId);
+      this.syncRecordingAudio();
     }
 
     peerConnection = this.createPeerConnection(peerId);
@@ -1032,7 +1112,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   async disconnect() {
     if (this.roleBusy || this.leaving) return;
 
-    if (this.isRecording) {
+    if (this.isRecording || this.stoppingRecording) {
       await this.stopRecording(false);
     }
 
@@ -1077,6 +1157,11 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       socket.onmessage = null;
       socket.onopen = null;
       socket.close();
+    }
+    if (this.isRecording) {
+      void this.stopRecording(false);
+    } else if (!this.stoppingRecording) {
+      this.releaseRecordingCapture();
     }
     this.stopScreenShare();
     this.localStream?.getTracks().forEach(track => track.stop());

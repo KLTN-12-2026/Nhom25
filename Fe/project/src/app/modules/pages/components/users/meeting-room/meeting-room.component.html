@@ -193,7 +193,9 @@
     </div>
 
     <button class="control-btn" [ngClass]="{'active': isRecording}" (click)="toggleRecording()"
-      title="{{ isRecording ? 'Dừng ghi' : 'Bắt đầu ghi' }}">
+      [disabled]="recordingBusy" [attr.aria-pressed]="isRecording"
+      [title]="isRecording ? 'Dừng ghi cuộc họp' : 'Chọn cửa sổ hoặc tab cuộc họp để ghi'"
+      [attr.aria-label]="isRecording ? 'Dừng ghi cuộc họp' : 'Ghi cửa sổ cuộc họp'">
       <i class="fas fa-record-vinyl"></i>
       <span class="recording-indicator" *ngIf="isRecording"></span>
     </button>
