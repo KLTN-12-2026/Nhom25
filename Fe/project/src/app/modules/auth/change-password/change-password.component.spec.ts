@@ -1,3 +1,4 @@
+import { ComponentTestModule } from 'src/testing/component-test.module';
 import { async, ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { ChangePasswordComponent } from './change-password.component';
@@ -8,6 +9,7 @@ describe('ChangePasswordComponent', () => {
 
   beforeEach(async(() => {
     TestBed.configureTestingModule({
+      imports: [ComponentTestModule],
       declarations: [ ChangePasswordComponent ]
     })
     .compileComponents();

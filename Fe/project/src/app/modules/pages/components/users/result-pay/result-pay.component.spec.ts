@@ -1,3 +1,4 @@
+import { ComponentTestModule } from 'src/testing/component-test.module';
 import { async, ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { ResultPayComponent } from './result-pay.component';
@@ -8,6 +9,7 @@ describe('ResultPayComponent', () => {
 
   beforeEach(async(() => {
     TestBed.configureTestingModule({
+      imports: [ComponentTestModule],
       declarations: [ ResultPayComponent ]
     })
     .compileComponents();

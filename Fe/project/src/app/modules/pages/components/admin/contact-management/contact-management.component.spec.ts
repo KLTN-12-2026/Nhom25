@@ -1,3 +1,4 @@
+import { ComponentTestModule } from 'src/testing/component-test.module';
 import { async, ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { ContactManagementComponent } from './contact-management.component';
@@ -8,6 +9,7 @@ describe('ContactManagementComponent', () => {
 
   beforeEach(async(() => {
     TestBed.configureTestingModule({
+      imports: [ComponentTestModule],
       declarations: [ ContactManagementComponent ]
     })
     .compileComponents();

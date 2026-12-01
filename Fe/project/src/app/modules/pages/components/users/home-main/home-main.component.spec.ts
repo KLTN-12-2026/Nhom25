@@ -1,3 +1,4 @@
+import { ComponentTestModule } from 'src/testing/component-test.module';
 import { async, ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { HomeMainComponent } from './home-main.component';
@@ -8,6 +9,7 @@ describe('HomeMainComponent', () => {
 
   beforeEach(async(() => {
     TestBed.configureTestingModule({
+      imports: [ComponentTestModule],
       declarations: [ HomeMainComponent ]
     })
     .compileComponents();
