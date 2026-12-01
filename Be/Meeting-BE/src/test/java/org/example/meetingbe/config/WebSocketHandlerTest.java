@@ -25,7 +25,7 @@ class WebSocketHandlerTest {
 
     @BeforeEach
     void setup() throws Exception {
-        sessions = new MeetingRoomSessions(new ObjectMapper());
+        sessions = spy(new MeetingRoomSessions(new ObjectMapper()));
         roles = mock(MeetingRolesService.class);
         jwt = mock(JwtTokenProvider.class);
         when(jwt.validateToken("valid")).thenReturn(true);
@@ -49,6 +49,16 @@ class WebSocketHandlerTest {
         handler.handleTextMessage(sender, new TextMessage(
                 "{\"type\":\"new-participant\",\"roomId\":\"room\",\"token\":\"valid\"}"));
         verifyNoInteractions(roles, admission);
+        verify(sender).close(CloseStatus.POLICY_VIOLATION);
+    }
+
+    @Test void invalidTicketCannotAllocateArbitraryRoomLocks() throws Exception {
+        when(admission.consumeTicket("invalid", "random-room")).thenThrow(
+                new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED));
+        handler.handleTextMessage(sender, new TextMessage(
+                "{\"type\":\"new-participant\",\"roomId\":\"random-room\",\"ticket\":\"invalid\"}"));
+        verify(sessions, never()).lock(anyString());
+        verifyNoInteractions(roles);
         verify(sender).close(CloseStatus.POLICY_VIOLATION);
     }
 
@@ -97,6 +107,22 @@ class WebSocketHandlerTest {
             return json.contains("actual-user") && json.contains("\"roomId\":\"room\"")
                     && !json.contains("other-room");
         }));
+    }
+
+    @Test
+    void recoveryRequestIsRoutedOnlyWithinAuthenticatedRoom() throws Exception {
+        sessions.add("room", 1L, "actual-user", sender);
+        sessions.add("room", 2L, "receiver", receiver);
+        WebSocketSession outsider = socket("outsider");
+        sessions.add("another-room", 3L, "receiver", outsider);
+        handler.handleTextMessage(sender, new TextMessage(
+                "{\"type\":\"request-offer\",\"roomId\":\"another-room\",\"senderId\":\"forged\",\"targetParticipantId\":\"receiver\"}"));
+        verify(receiver).sendMessage(argThat(message -> {
+            String json = message.getPayload().toString();
+            return json.contains("request-offer") && json.contains("actual-user") && !json.contains("another-room");
+        }));
+        verify(outsider, never()).sendMessage(any());
+        verify(admission).checkConnection("room", "actual-user");
     }
 
     @Test

@@ -76,10 +76,11 @@ public class WebSocketHandler extends TextWebSocketHandler {
                 if (!(signal.get("ticket") instanceof String value) || value.isBlank()) {
                     reject(socket, "Thiếu vé kết nối phòng."); return;
                 }
+                // Reject untrusted room names before allocating a persistent room lock.
+                MeetingAdmissionService.Ticket ticket = admission.consumeTicket(value, room);
+                String token = ticket.jwt();
+                if (token == null || !jwt.validateToken(token)) { reject(socket, "Phiên đăng nhập đã hết hạn."); return; }
                 synchronized (sessions.lock(room)) {
-                    MeetingAdmissionService.Ticket ticket = admission.consumeTicket((String) signal.get("ticket"), room);
-                    String token = ticket.jwt();
-                    if (token == null || !jwt.validateToken(token)) { reject(socket, "Phiên đăng nhập đã hết hạn."); return; }
                     User user = roles.join(room, ticket.name(), socket);
                     unauthenticated.remove(socket.getId());
                     socket.getAttributes().put("meetingToken", token);
@@ -101,7 +102,7 @@ public class WebSocketHandler extends TextWebSocketHandler {
                     sessions.send(connection, Map.of("type", "heartbeat", "roomId", connection.room()));
                     return;
                 }
-                if (!Set.of("offer", "answer", "ice-candidate", "chat-message", "status-update").contains(type))
+                if (!Set.of("offer", "answer", "ice-candidate", "request-offer", "chat-message", "status-update").contains(type))
                     return;
                 signal.remove("token");
                 signal.put("roomId", connection.room());

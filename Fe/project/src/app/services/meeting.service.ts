@@ -1,7 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
-import { tap } from 'rxjs/operators';
+import { tap, timeout } from 'rxjs/operators';
 import { JwtService } from './jwt.service';
 import { MeetingRolesDto, MeetingRoleCommand } from '../models/DTO/MeetingRolesDto';
 
@@ -19,6 +19,11 @@ export class MeetingService {
   private paticipantApiUrl = '/api/participants';
 
   constructor(private http: HttpClient, private jwt: JwtService) { }
+
+  getIceConfig(): Observable<RTCConfiguration> {
+    return this.http.get<RTCConfiguration>(`${this.apiUrl}/meeting/ice-config`,
+      { headers: this.jwt.generateHeader() }).pipe(timeout(5000));
+  }
 
   getNotes(roomCode: string): Observable<MeetingNoteEntry[]> {
     return this.http.get<MeetingNoteEntry[]>(this.noteUrl(roomCode) + '/entries',
