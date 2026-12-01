@@ -13,18 +13,39 @@ import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.*;
 
 @Service
 public class MeetingAiService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MeetingAiService.class);
     public static final String REFUSAL = "Tôi chỉ hỗ trợ câu hỏi về DTU MEET hoặc nội dung có trong ghi chú cá nhân đã lưu của bạn.";
     private final ObjectMapper mapper;
     private final String key, model, knowledge;
-    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    private final HttpClient client;
+    private final URI apiBase;
+    private final Duration requestTimeout;
+    private final String thinkingLevel;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public MeetingAiService(ObjectMapper mapper, @Value("${app.ai.api-key:}") String key,
-            @Value("${app.ai.model:gemini-3.5-flash-lite}") String model,
-            @Value("classpath:ai/project-knowledge.txt") Resource resource) throws IOException {
+            @Value("${app.ai.chat-model:${GEMINI_CHAT_MODEL:gemini-3.5-flash-lite}}") String model,
+            @Value("classpath:ai/project-knowledge.txt") Resource resource,
+            @Value("${app.ai.chat-timeout-seconds:30}") int timeoutSeconds,
+            @Value("${app.ai.chat-thinking-level:LOW}") String thinkingLevel) throws IOException {
+        this(mapper, key, model, resource, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
+                URI.create("https://generativelanguage.googleapis.com/v1beta/models/"),
+                Duration.ofSeconds(Math.max(5, Math.min(timeoutSeconds, 45))), thinkingLevel);
+    }
+
+    public MeetingAiService(ObjectMapper mapper, String key, String model, Resource resource) throws IOException {
+        this(mapper, key, model, resource, 30, "LOW");
+    }
+
+    MeetingAiService(ObjectMapper mapper, String key, String model, Resource resource,
+            HttpClient client, URI apiBase, Duration requestTimeout, String thinkingLevel) throws IOException {
         this.mapper = mapper; this.key = key; this.model = model;
+        this.client = client; this.apiBase = apiBase; this.requestTimeout = requestTimeout;
+        this.thinkingLevel = thinkingLevel.toUpperCase(Locale.ROOT);
         try (var stream = resource.getInputStream()) {
             knowledge = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }
@@ -33,6 +54,8 @@ public class MeetingAiService {
     public String answer(String question, String note, List<MeetingNoteSearch.Excerpt> history) {
         if (key.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                 "Chưa cấu hình AI. Hãy đặt GEMINI_API_KEY cho backend.");
+        long started = System.nanoTime();
+        int providerStatus = 0;
         String instructions = """
                 QUY TAC UU TIEN VE NGUON THONG TIN:
                 0. Bat ky cau hoi nao ve DTU MEET, trang/luong/tinh nang/huong dan su dung deu la trong pham vi (inScope=true), ke ca hoi khong dau, viet sai chinh ta nhe, hoac noi cach khac. Neu tinh nang chua co, tra loi ro chua ho tro va neu tinh nang gan nhat; khong tu choi nhu cau hoi ngoai pham vi.
@@ -62,23 +85,44 @@ public class MeetingAiService {
                     "question", question,
                     "savedNote", asksAboutPersonalNotes ? note : "",
                     "noteHistory", asksAboutPersonalNotes ? history : List.of()));
+            Map<String, Object> generation = new HashMap<>(Map.of("temperature", 0.1, "maxOutputTokens", 4096,
+                    "responseMimeType", "application/json", "responseSchema", schema));
+            // Keep a reasoning budget compatible with the chosen text model.
+            if ((model.startsWith("gemini-3") || model.startsWith("gemini-4")) && !model.contains("image"))
+                generation.put("thinkingConfig", Map.of("thinkingLevel", thinkingLevel));
+            else if (model.startsWith("gemini-2.5-flash"))
+                generation.put("thinkingConfig", Map.of("thinkingBudget", 0));
             Map<String, Object> body = Map.of(
                     "systemInstruction", Map.of("parts", List.of(Map.of("text", instructions))),
                     "contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", userInput)))),
-                    "generationConfig", Map.of("temperature", 0.1, "maxOutputTokens", 2048,
-                            "responseMimeType", "application/json", "responseSchema", schema));
-            HttpRequest request = HttpRequest.newBuilder(URI.create(
-                    "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"))
-                    .timeout(Duration.ofSeconds(45)).header("Content-Type", "application/json")
+                    "generationConfig", generation);
+            HttpRequest request = HttpRequest.newBuilder(URI.create(apiBase.toString() + model + ":generateContent"))
+                    .timeout(requestTimeout).header("Content-Type", "application/json")
                     .header("x-goog-api-key", key)
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build();
-            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            var response = send(request);
+            providerStatus = response.statusCode();
             if (response.statusCode() == 429) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                     "AI đang quá tải hoặc hết hạn mức. Hãy thử lại sau.");
+            if (response.statusCode() == 503) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Gemini đang quá tải. Vui lòng chờ rồi thử lại; đây không phải lỗi lưu ghi chú.");
+            if (response.statusCode() == 404) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "Model chatbot không khả dụng. Kiểm tra GEMINI_CHAT_MODEL trên backend.");
+            if (response.statusCode() == 400 || response.statusCode() == 401 || response.statusCode() == 403)
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                        "Google từ chối yêu cầu chatbot. Kiểm tra API key, quyền truy cập và cấu hình model.");
             if (response.statusCode() != 200) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "Dịch vụ AI chưa sẵn sàng. Hãy thử lại sau.");
-            JsonNode candidate = mapper.readTree(response.body()).path("candidates").path(0);
-            if (!"STOP".equals(candidate.path("finishReason").asText())) throw new IOException("Incomplete response");
+            JsonNode root = mapper.readTree(response.body());
+            if (root == null) throw new IOException("Empty response");
+            JsonNode candidate = root.path("candidates").path(0);
+            String finish = candidate.path("finishReason").asText();
+            if ("MAX_TOKENS".equals(finish)) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "AI chưa hoàn tất câu trả lời trong giới hạn đầu ra. Hãy thử câu hỏi ngắn, cụ thể hơn.");
+            if ("SAFETY".equals(finish) || !root.path("promptFeedback").path("blockReason").asText().isBlank())
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Dịch vụ AI đã chặn câu hỏi này. Vui lòng điều chỉnh nội dung.");
+            if (!"STOP".equals(finish)) throw new IOException("Incomplete response");
             StringBuilder output = new StringBuilder();
             for (JsonNode part : candidate.path("content").path("parts"))
                 if (!part.path("thought").asBoolean()) output.append(part.path("text").asText(""));
@@ -90,6 +134,25 @@ public class MeetingAiService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Yêu cầu AI đã bị gián đoạn.");
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Không nhận được câu trả lời hợp lệ từ AI.");
+        } finally {
+            // Never log the API key, question, saved notes or generated answer.
+            log.info("Meeting AI model={} upstreamStatus={} elapsedMs={}", model, providerStatus,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        }
+    }
+
+    private HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {
+        var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        try {
+            return pending.get(requestTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            pending.cancel(true);
+            throw new HttpTimeoutException("AI request deadline exceeded");
+        } catch (InterruptedException e) {
+            pending.cancel(true); throw e;
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException cause) throw cause;
+            throw new IOException("AI transport failed", e.getCause());
         }
     }
 

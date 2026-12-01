@@ -2,7 +2,11 @@
 
 Admin và user đăng nhập, tham gia phòng rồi bấm biểu tượng robot ở thanh điều khiển để hỏi AI. Câu hỏi và trả lời hiển thị riêng trong trình duyệt, không phát qua WebSocket và không lưu vào cơ sở dữ liệu. Tải lại trang sẽ xóa cuộc trò chuyện. Mỗi câu hỏi được xử lý độc lập, chưa có ngữ cảnh từ câu trước.
 
-Dùng chung `GEMINI_API_KEY` và `GEMINI_MODEL` với chức năng tóm tắt. Khởi động lại backend sau khi đặt biến môi trường. API key chỉ ở backend. Câu hỏi được gửi đến Google Gemini.
+Dùng chung `GEMINI_API_KEY` với chức năng tóm tắt. Chatbot dùng riêng `GEMINI_CHAT_MODEL`, mặc định `gemini-3.5-flash-lite`; `GEMINI_MODEL` của tóm tắt không thay đổi. Khởi động lại backend sau khi đặt biến môi trường. API key chỉ ở backend. Câu hỏi và những đoạn ghi chú được chọn được gửi đến Google Gemini.
+
+Chatbot dùng mức suy luận LOW cho model Gemini 3/4 dạng văn bản, giới hạn đầu ra 4096 token. Backend chờ tối đa 30 giây mặc định (`app.ai.chat-timeout-seconds`, khoảng 5–45 giây); frontend ngắt yêu cầu sau 40 giây. Giữ cấu hình backend dưới 40 giây để trình duyệt nhận được lỗi chi tiết. Không tự động gửi lại để tránh tăng tải và chi phí. Lỗi quá tải 503, hạn mức 429, hết thời gian 504 và lỗi model/cấu hình được báo riêng; câu hỏi lỗi được khôi phục vào ô nhập. Log backend chỉ chứa model, HTTP status upstream và thời gian, không chứa key hay nội dung cá nhân.
+
+Kiểm tra thực tế ngày 30/11/2026: model `gemini-3.5-flash` có lần hết thời gian sau 45,2 giây và lần khác trả 503 quá tải. Flash-Lite trả câu hỏi mẫu với toàn bộ chỉ dẫn/tài liệu dự án trong khoảng 1,65 giây. Đây là phép đo một lần, không bảo đảm mọi câu hỏi có cùng thời gian phản hồi.
 
 Kiến thức dự án nằm trong `src/main/resources/ai/project-knowledge.txt`. Bổ sung nội dung đã xác nhận về dự án vào file này rồi khởi động lại backend. Phạm vi ban đầu là hệ thống DTU MEET; AI chưa nghe âm thanh hay đọc chat cuộc họp. Nếu cần trả lời về một dự án khác đang được thảo luận, cần bổ sung tài liệu dự án đó.
 

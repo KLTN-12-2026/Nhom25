@@ -74,5 +74,11 @@ class MeetingAiControllerTest {
                 .thenReturn("Theo ghi chú của bạn trong cuộc họp Lịch sử, năm 938.");
         assertEquals("Theo ghi chú của bạn trong cuộc họp Lịch sử, năm 938.",
                 controller.ask("room", new MeetingAiController.Question(question), auth).answer());
+        when(ai.answer("retry", "", List.of()))
+                .thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "Overloaded"))
+                .thenReturn("Recovered");
+        assertThrows(ResponseStatusException.class,
+                () -> controller.ask("room", new MeetingAiController.Question("retry"), auth));
+        assertEquals("Recovered", controller.ask("room", new MeetingAiController.Question("retry"), auth).answer());
     }
 }
