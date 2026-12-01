@@ -1,10 +1,18 @@
 import { Component, OnInit, OnDestroy, ViewChild, ElementRef, ChangeDetectorRef, HostListener } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
+import { HttpClient } from '@angular/common/http';
 import RecordRTC from 'recordrtc';
+import { avatarColor, avatarInitial } from '../participant-avatar';
 import { JwtService } from 'src/app/services/jwt.service';
-import { MeetingService } from 'src/app/services/meeting.service';
-import { MeetingRolesDto, MeetingRoleCommand } from 'src/app/models/DTO/MeetingRolesDto';
+import { MeetingNoteEntry, MeetingService } from 'src/app/services/meeting.service';
+import { MeetingRolesDto, MeetingRoleCommand, MeetingMediaState } from 'src/app/models/DTO/MeetingRolesDto';
+import { LobbyMedia } from './lobby-media';
 import { ToastrService } from 'ngx-toastr';
+import { ParticipantsService } from 'src/app/services/participants.service';
+import { MeetingAiService } from 'src/app/services/meeting-ai.service';
+import { Subscription } from 'rxjs';
+import { PeerNegotiation } from './peer-negotiation';
+import { Admission, MeetingAdmissionService } from 'src/app/services/meeting-admission.service';
 
 declare global {
   interface MediaDevices {
@@ -22,28 +30,418 @@ export interface FloatingReaction {
 @Component({
   selector: 'app-meeting-room',
   templateUrl: './meeting-room.component.html',
-  styleUrls: ['./meeting-room.component.css']
+  styleUrls: ['./meeting-room.component.css', './meeting-room-features.css', './meeting-toolbar.css', './meeting-gallery.css', './meeting-prejoin.css']
 })
 export class MeetingRoomComponent implements OnInit, OnDestroy {
+  preview: LobbyMedia;
+  joinRequested = false;
+  showDeviceSettings = false;
+  cameraRequest = '';
+  memberMedia: { [name: string]: MeetingMediaState } = {};
+  @ViewChild('lobbyVideo') lobbyVideo?: ElementRef<HTMLVideoElement>;
+
+  get previewDisabled(): boolean {
+    return this.preview.busy || ['REJECTED', 'EXPIRED'].includes(this.admission?.status);
+  }
+  get isJoiningRoom(): boolean { return this.connecting; }
+  async joinMeeting(): Promise<void> {
+    if (this.admission?.status !== 'APPROVED' || this.leaving) return;
+    this.joinRequested = true;
+    await this.connectWebSocket();
+  }
+  async toggleLobbyCamera(): Promise<void> { await this.preview.setEnabled('video', !this.preview.videoOn); }
+  async toggleLobbyMic(): Promise<void> { await this.preview.setEnabled('audio', !this.preview.audioOn); }
+  @HostListener('window:pagehide')
+  stopWaitingPreview(): void { if (!this.admitted) this.preview.stop(); }
+
+  private onLocalMediaChange(): void {
+    if (this.leaving) return;
+    this.videoEnabled = this.preview.videoOn;
+    this.micEnabled = this.preview.audioOn;
+    if (this.admitted) {
+      this.localStream = this.preview.ensureStream();
+      void this.updateLocalSenders();
+      this.sendStatusUpdate();
+    }
+    this.cdr.detectChanges();
+    if (!this.admitted && this.preview.videoOn) this.lobbyVideo?.nativeElement.play().catch(() => {});
+    if (this.admitted && this.videoEnabled) (document.getElementById('localVideo') as HTMLVideoElement)?.play().catch(() => {});
+  }
+  private async updateLocalSenders(): Promise<void> {
+    for (const pc of this.peerConnections.values()) {
+      if (typeof pc.getTransceivers !== 'function') continue;
+      for (const kind of ['audio', 'video']) {
+        const track = kind === 'video' && this.isScreenSharing ? this.screenStream?.getVideoTracks()[0]
+          : this.localStream?.getTracks().find(t => t.kind === kind && t.readyState === 'live');
+        const sender = pc.getTransceivers().find(t => t.receiver.track.kind === kind)?.sender;
+        if (sender && sender.track !== (track || null)) {
+          try { await sender.replaceTrack(track || null); }
+          catch (_) { if (!this.leaving) this.errorMessage = 'Chưa cập nhật được thiết bị trong cuộc họp. Hãy thử tắt/bật lại.'; }
+        }
+      }
+    }
+    this.syncRecordingAudio();
+  }
+  private updateMemberMedia(name: string, value: any): void {
+    if (!name || !value) return;
+    const state: MeetingMediaState = {};
+    for (const key of ['micEnabled', 'videoEnabled', 'handRaised'])
+      if (typeof value[key] === 'boolean') state[key] = value[key];
+    this.memberMedia = { ...this.memberMedia, [name]: state };
+  }
+  async acceptCameraRequest(): Promise<void> {
+    this.cameraRequest = '';
+    if (!this.videoEnabled) await this.toggleVideo();
+  }
+  isMobileLayout = false;
+  portraitLayout = true;
+  isMoreOpen = false;
+  focusedTileId: string | null = null;
+  private galleryPageIndex = 0;
+  private galleryTouch: { x: number; y: number } | null = null;
+  private suppressTileClickUntil = 0;
+  private galleryStageWidth = 0;
+  private galleryStageHeight = 0;
+  private galleryStageElement: HTMLElement | null = null;
+  private galleryStageObserver: { observe(element: Element): void; disconnect(): void } | null = null;
+  private galleryMeasureFrame: number | null = null;
+
+  @ViewChild('meetingStage')
+  set meetingStage(ref: ElementRef<HTMLElement> | undefined) {
+    this.galleryStageObserver?.disconnect();
+    this.galleryStageObserver = null;
+    if (this.galleryMeasureFrame !== null) cancelAnimationFrame(this.galleryMeasureFrame);
+    this.galleryStageElement = ref?.nativeElement || null;
+    if (!this.galleryStageElement) return;
+    const Observer = (window as any).ResizeObserver;
+    if (Observer) {
+      this.galleryStageObserver = new Observer(() => this.measureGalleryStage());
+      this.galleryStageObserver.observe(this.galleryStageElement);
+    }
+    this.galleryMeasureFrame = requestAnimationFrame(() => {
+      this.galleryMeasureFrame = null;
+      this.measureGalleryStage();
+    });
+  }
+
+  private measureGalleryStage(): void {
+    if (this.leaving || !this.galleryStageElement) return;
+    this.setGalleryStageSize(this.galleryStageElement.clientWidth, this.galleryStageElement.clientHeight);
+  }
+  private setGalleryStageSize(width: number, height: number): void {
+    width = Math.round(width); height = Math.round(height);
+    if (width === this.galleryStageWidth && height === this.galleryStageHeight) return;
+    const firstVisibleIndex = this.focusedTileId
+      ? Math.max(0, this.galleryTiles.indexOf(this.focusedTileId)) : this.galleryPage * this.galleryPageSize;
+    this.galleryStageWidth = width;
+    this.galleryStageHeight = height;
+    this.galleryPageIndex = Math.floor(firstVisibleIndex / this.galleryPageSize);
+    if (!this.leaving) this.cdr.detectChanges();
+  }
+
+  private get galleryTiles(): string[] {
+    return ['self', ...(this.isScreenSharing ? ['screen'] : []), ...this.peers.map(p => 'peer:' + p.id)];
+  }
+  get galleryPageSize(): number {
+    if (this.isMobileLayout) return this.portraitLayout ? 4 : 6;
+    const width = this.galleryStageWidth || window.innerWidth;
+    const height = this.galleryStageHeight || Math.max(1, window.innerHeight - 180);
+    if (width < 800 || height < 360) return 4;
+    if (width < 1250 || height < 640) return 6;
+    if (width < 1700 || height < 780) return 9;
+    return 12;
+  }
+  get galleryPageCount(): number { return Math.max(1, Math.ceil(this.galleryTiles.length / this.galleryPageSize)); }
+  get galleryPage(): number { return Math.min(this.galleryPageIndex, this.galleryPageCount - 1); }
+  get galleryVisibleTiles(): string[] {
+    if (this.focusedTileId && this.galleryTiles.includes(this.focusedTileId)) return [this.focusedTileId];
+    return this.galleryTiles.slice(this.galleryPage * this.galleryPageSize, (this.galleryPage + 1) * this.galleryPageSize);
+  }
+  get galleryColumns(): number {
+    const count = this.galleryVisibleTiles.length;
+    if (count <= 1) return 1;
+    if (this.isMobileLayout && this.portraitLayout) return count === 2 ? 1 : 2;
+    return count === 4 ? 2 : Math.min(4, Math.ceil(Math.sqrt(count)) + (count === 3 ? 1 : 0));
+  }
+  get galleryRows(): number { return Math.max(1, Math.ceil(this.galleryVisibleTiles.length / this.galleryColumns)); }
+  get centerLastTile(): boolean {
+    return !this.focusedTileId && this.galleryColumns > 1 && this.galleryVisibleTiles.length > this.galleryColumns
+      && this.galleryVisibleTiles.length % this.galleryColumns === 1;
+  }
+  tileVisible(id: string): boolean { return this.galleryVisibleTiles.includes(id); }
+  isLastGalleryTile(id: string): boolean { const tiles = this.galleryVisibleTiles; return tiles[tiles.length - 1] === id; }
+
+  focusVideo(id: string): void {
+    if (Date.now() < this.suppressTileClickUntil || !this.galleryTiles.includes(id)) return;
+    this.focusedTileId = this.focusedTileId === id ? null : id;
+    this.isMoreOpen = false;
+  }
+  returnToGallery(): void { this.focusedTileId = null; }
+  changeGalleryPage(delta: number): void {
+    this.focusedTileId = null;
+    this.galleryPageIndex = Math.max(0, Math.min(this.galleryPageCount - 1, this.galleryPage + delta));
+  }
+  galleryTouchStart(event: TouchEvent): void {
+    this.galleryTouch = null;
+    if (this.focusedTileId || this.galleryPageCount < 2 || event.touches.length !== 1) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('button') && !target.closest('.tile-focus-trigger')) return;
+    const touch = event.touches[0];
+    if (touch.clientX > 24) this.galleryTouch = { x: touch.clientX, y: touch.clientY };
+  }
+  galleryTouchEnd(event: TouchEvent): void {
+    const start = this.galleryTouch;
+    this.galleryTouch = null;
+    if (!start || !event.changedTouches.length) return;
+    const dx = event.changedTouches[0].clientX - start.x;
+    const dy = event.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 2) {
+      this.suppressTileClickUntil = Date.now() + 350;
+      this.changeGalleryPage(dx < 0 ? 1 : -1);
+    }
+  }
+
+  @HostListener('window:resize')
+  updateGalleryViewport(): void {
+    this.isMobileLayout = window.innerWidth <= 900 || (window.innerHeight <= 500 && window.innerWidth <= 1100);
+    this.portraitLayout = window.innerHeight >= window.innerWidth;
+    this.isMoreOpen = false;
+    this.isReactionPickerOpen = false;
+    if (this.galleryStageElement) this.measureGalleryStage();
+  }
+  @HostListener('document:keydown.escape')
+  closeGalleryPanels(): void {
+    this.isMoreOpen = false;
+    this.isReactionPickerOpen = false;
+    this.returnToGallery();
+  }
+  closeMoreAfterAction(event: MouseEvent): void {
+    if ((event.target as HTMLElement).closest('button')) this.isMoreOpen = false;
+  }
+  toggleReactions(): void {
+    this.isReactionPickerOpen = !this.isReactionPickerOpen;
+    this.isMoreOpen = false;
+  }
+  admitted = false;
+  admission: Admission = null;
+  waitingPeople: Admission[] = [];
+  admissionBusy = false;
+  admissionError = '';
+  waitingListError = '';
+  private admissionTransportError = '';
+  private waitingListPolling = false;
+  roomPasscode = '';
+  newPasscode = '';
+  showSecurity = false;
+  securityBusy = false;
+  private admissionTimer: any;
+  private admissionPolling = false;
+  private connecting = false;
+
+  get canReviewWaiting(): boolean {
+    const role = this.roleLabel(this.participantId);
+    return role === 'Host' || role === 'Co-Host';
+  }
+  get admissionLabel(): string {
+    const labels = { PENDING: 'Đang chờ Host hoặc Co-Host chấp nhận.',
+      REJECTED: 'Yêu cầu đã bị từ chối. Bạn có thể thử lại sau một phút.',
+      EXPIRED: 'Yêu cầu đã hết thời gian chờ. Hãy gửi lại yêu cầu.',
+      APPROVED: 'Bạn đã được chấp nhận. Kiểm tra thiết bị rồi bấm Vào cuộc họp.', CANCELLED: 'Sẵn sàng gửi yêu cầu tham gia.' };
+    return labels[this.admission && this.admission.status] || 'Xác nhận để gửi yêu cầu tham gia cuộc họp.';
+  }
+  private admissionFailure(err: any, transport = false) {
+    const status = err.name === 'TimeoutError' ? 504 : err.status;
+    const messages = {
+      0: 'Mất kết nối đến máy chủ. Đang thử kết nối lại.',
+      401: 'Máy chủ không chấp nhận phiên đăng nhập. Vui lòng đăng nhập lại.',
+      403: 'Bạn chưa được phép vào phòng hoặc quyền truy cập đã thay đổi.',
+      404: 'Không tìm thấy phòng hoặc API phòng chờ trên backend đang chạy.',
+      409: 'Trạng thái phòng đã thay đổi. Vui lòng vào lại phòng.',
+      500: 'Máy chủ gặp lỗi khi xử lý phòng chờ.',
+      502: 'Proxy chưa kết nối được backend.',
+      503: 'Máy chủ phòng chờ tạm thời chưa sẵn sàng.',
+      504: 'Máy chủ phòng chờ phản hồi quá lâu.'
+    };
+    const detail = typeof err.error?.message === 'string' ? err.error.message : '';
+    this.admissionError = detail || messages[status] || 'Không xử lý được yêu cầu phòng chờ. Vui lòng thử lại.';
+    if (typeof status === 'number') this.admissionError += ` (HTTP ${status})`;
+    if (transport) this.admissionTransportError = this.admissionError;
+  }
+
+  private clearAdmissionTransportError(): void {
+    if (this.admissionError === this.admissionTransportError) this.admissionError = '';
+    this.admissionTransportError = '';
+  }
+
+  retryAdmissionConnection(): void {
+    if (!this.admitted && this.admission?.status === 'APPROVED') { this.joinMeeting(); return; }
+    this.pollAdmission();
+  }
+
+  reloadMeeting(): void { window.location.reload(); }
+  requestAdmission() {
+    if (this.admissionBusy || this.leaving) return;
+    this.admissionBusy = true;
+    this.joinRequested = true;
+    this.admissionError = '';
+    this.admissionApi.request(this.roomId, this.roomPasscode).subscribe(value => {
+      this.admissionBusy = false;
+      this.roomPasscode = '';
+      this.admission = value;
+      if (value.status === 'APPROVED') this.connectWebSocket();
+    }, err => { this.admissionBusy = false; this.joinRequested = false; this.admissionFailure(err); });
+  }
+  private pollAdmission() {
+    if (this.leaving || this.admissionPolling) return;
+    this.admissionPolling = true;
+    this.admissionApi.status(this.roomId).subscribe(value => {
+      this.admissionPolling = false;
+      if (this.leaving) return;
+      const previousStatus = this.admission?.status;
+      this.admission = value;
+      this.clearAdmissionTransportError();
+      if (!this.admitted && ['PENDING', 'APPROVED'].includes(previousStatus)
+          && ['REJECTED', 'EXPIRED', 'CANCELLED'].includes(value.status)) {
+        this.joinRequested = false; this.preview.stop();
+      }
+      if (!this.admitted && this.joinRequested && value.status === 'APPROVED') this.connectWebSocket();
+      if (this.admitted && this.canReviewWaiting && !this.waitingListPolling) {
+        this.waitingListPolling = true;
+        this.admissionApi.pending(this.roomId).subscribe(list => {
+          this.waitingListPolling = false;
+          if (this.leaving) return;
+          this.waitingPeople = list;
+          this.waitingListError = '';
+        }, err => {
+          this.waitingListPolling = false;
+          if (!this.leaving) this.waitingListError = 'Chưa tải được danh sách người chờ' +
+            (typeof err.status === 'number' ? ` (HTTP ${err.status}).` : '.');
+        });
+      }
+    }, err => {
+      this.admissionPolling = false;
+      this.admissionFailure(err, true);
+      if (!this.admitted && [401, 403, 404, 409].includes(err.status)) {
+        this.joinRequested = false;
+        this.preview.stop();
+      }
+      if (this.admitted && [401, 403, 404, 409].includes(err.status)) {
+        this.toast.error(this.admissionError);
+        this.finishExit();
+      }
+    });
+  }
+  cancelAdmission() {
+    if (this.admissionBusy) return;
+    this.preview.stop();
+    this.joinRequested = false;
+    if (!this.admission || !['PENDING', 'APPROVED'].includes(this.admission.status)) {
+      this.finishExit(); return;
+    }
+    this.admissionBusy = true;
+    this.admissionApi.cancel(this.roomId).subscribe(() => this.finishExit(), err => {
+      this.admissionBusy = false; this.admissionFailure(err);
+      if ([401, 403, 404, 409].includes(err.status)) this.finishExit();
+    });
+  }
+  reviewWaiting(person: Admission, approve: boolean) {
+    if (this.securityBusy) return;
+    this.securityBusy = true;
+    this.admissionApi.review(this.roomId, person.id, approve).subscribe(() => {
+      this.securityBusy = false; this.pollAdmission();
+    }, err => { this.securityBusy = false; this.admissionFailure(err); this.pollAdmission(); });
+  }
+  updateSecurity(waiting: boolean, locked: boolean, passcode?: string) {
+    if (this.securityBusy) return;
+    this.securityBusy = true;
+    this.admissionError = '';
+    this.admissionApi.settings(this.roomId, waiting, locked, passcode).subscribe(value => {
+      this.admission = value; this.newPasscode = ''; this.securityBusy = false;
+      this.toast.success('Đã cập nhật bảo mật phòng.');
+    }, err => { this.securityBusy = false; this.admissionFailure(err); });
+  }
+  isAiOpen = false;
+  aiInput = '';
+  aiLoading = false;
+  aiReady = false;
+  aiJoining = false;
+  aiError = '';
+  aiMessages: { role: string; text: string }[] = [];
+  private aiRequest: Subscription;
+  @ViewChild('aiMessagesContainer') aiMessagesContainer: ElementRef;
+
+  toggleAi() {
+    this.isAiOpen = !this.isAiOpen;
+    if (this.isAiOpen) { this.isChatOpen = false; }
+    this.scrollAi();
+  }
+
+  private scrollAi() {
+    setTimeout(() => {
+      if (this.aiMessagesContainer) {
+        const element = this.aiMessagesContainer.nativeElement;
+        element.scrollTop = element.scrollHeight;
+      }
+    }, 0);
+  }
+
+  sendAiQuestion() {
+    const question = this.aiInput.trim();
+    if (!question || question.length > 2000 || this.aiLoading || !this.aiReady) { return; }
+    this.aiMessages.push({ role: 'user', text: question });
+    this.aiInput = '';
+    this.aiError = '';
+    this.aiLoading = true;
+    this.scrollAi();
+    this.aiRequest = this.meetingAi.ask(this.roomId, question).subscribe({
+      next: result => {
+        this.aiMessages.push({ role: 'assistant', text: result.answer });
+        this.aiLoading = false;
+        this.scrollAi();
+      },
+      error: err => {
+        this.aiLoading = false;
+        this.aiInput = question;
+        this.aiError = err.error && err.error.message
+          ? err.error.message : err.status === 504
+            ? 'AI phản hồi quá lâu. Vui lòng thử lại sau.'
+            : 'Không thể kết nối trợ lý AI. Vui lòng thử lại.';
+        this.scrollAi();
+      }
+    });
+  }
+
+  prepareAiChat() {
+    if (this.aiJoining) { return; }
+    this.aiJoining = true;
+    this.aiError = '';
+    this.participantsService.addParticipant(this.participantId, this.roomId).subscribe({
+      next: () => {
+        this.aiReady = true;
+        this.aiJoining = false;
+      },
+      error: err => {
+        this.aiReady = false;
+        this.aiJoining = false;
+        this.aiError = err.status === 401
+          ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để hỏi AI.'
+          : 'Chưa xác nhận được tham gia phòng. Hãy bấm Thử kết nối lại.';
+      }
+    });
+  }
   currentTime: string = '';
   private intervalId: any;
 
   roomId: string = '';
   roomLink: string = '';
-  videoEnabled: boolean = true;
-  micEnabled: boolean = true;
+  videoEnabled: boolean = false;
+  micEnabled: boolean = false;
   isHandRaised: boolean = false;
   isReactionPickerOpen: boolean = false;
   private reactionCloseTimer: any;
   availableReactions: string[] = ['👍', '❤️', '😂', '👏', '🎉'];
   floatingReactions: FloatingReaction[] = [];
   private reactionCounter = 0;
-
-  isScreenSharing: boolean = false;
-  isChatOpen: boolean = false;
-  hasNewMessages: boolean = false;
-  isRecording: boolean = false;
-  recordingBusy = false;
 
   // --- Biến quản lý hỏi ghi hình & lưu video khi rời phòng ---
   showRecordStartPrompt: boolean = false;
@@ -52,15 +450,25 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   private hasPromptedRecordOnJoin: boolean = false;
   private pendingExitAfterModal = false;
 
+  isScreenSharing: boolean = false;
+  isChatOpen: boolean = false;
+  hasNewMessages: boolean = false;
+  isRecording: boolean = false;
+  recordingBusy = false;
   localStream: MediaStream | null = null;
   screenStream: MediaStream | null = null;
   peers: { id: string; videoEnabled: boolean; micEnabled: boolean; handRaised?: boolean }[] = [];
   ws: WebSocket | null = null;
   peerConnections: Map<string, RTCPeerConnection> = new Map();
-  signalQueue: Map<string, Array<{ type: string; signal: any }>> = new Map();
-  pendingIceCandidates: Map<string, RTCIceCandidate[]> = new Map();
+  private negotiations = new Map<string, PeerNegotiation>();
+  private recoveryTimers = new Map<string, any>();
+  private recoveryAttempts = new Map<string, number>();
+  mediaStates = new Map<string, string>();
+  private iceConfig: RTCConfiguration = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+  private iceConfigReady: Promise<void> = Promise.resolve();
   participantId: string;
-  chatMessagesList: { senderId: string; message: string; timestamp: Date }[] = [];
+  chatMessagesList: { id: number; senderId: string; message: string; timestamp: Date }[] = [];
+  private chatHistoryLoaded = false;
   chatInput: string = '';
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
@@ -71,6 +479,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   private screenRequestVersion = 0;
   private rolesRefreshTimer: any;
   isParticipantsOpen = false;
+  participantsPosition: { x: number; y: number } | null = null;
+  participantsDragOffset: { x: number; y: number } | null = null;
   roleBusy = false;
   unmuteRequest = '';
   private leaving = false;
@@ -92,10 +502,17 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     private route: ActivatedRoute,
     private meetingService: MeetingService,
     private toast: ToastrService,
+    private participantsService: ParticipantsService,
+    private meetingAi: MeetingAiService,
     private cdr: ChangeDetectorRef,
-    private router: Router
+    private router: Router,
+    private admissionApi: MeetingAdmissionService
   ) {
     this.participantId = this.jwtService.getName();
+    this.preview = new LobbyMedia(() => this.onLocalMediaChange(), () => {
+      if (!this.leaving && !this.admitted) this.cdr.detectChanges();
+    });
+    this.updateGalleryViewport();
   }
 
   @HostListener('document:click', ['$event'])
@@ -104,6 +521,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     if (!target.closest('.reaction-wrapper')) {
       this.isReactionPickerOpen = false;
     }
+    if (!target.closest('.control-bar')) this.isMoreOpen = false;
   }
 
   async ngOnInit() {
@@ -112,21 +530,11 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
     this.roomId = this.route.snapshot.paramMap.get('id') || '';
     this.roomLink = `${window.location.origin}/pages/components/meeting-room/${this.roomId}`;
+    console.log('Joining room:', this.roomId, 'with participantId:', this.participantId);
 
-    this.mediaReady = this.startWebRTC();
-    this.connectWebSocket();
-    this.loadChatHistory();
-    await this.mediaReady;
-    if (this.leaving) {
-      this.localStream?.getTracks().forEach(track => track.stop());
-      return;
-    }
+    this.pollAdmission();
+    this.admissionTimer = setInterval(() => this.pollAdmission(), 3000);
 
-    if (!this.hasPromptedRecordOnJoin && !this.isRecording) {
-      this.hasPromptedRecordOnJoin = true;
-      this.showRecordStartPrompt = true;
-      this.cdr.detectChanges();
-    }
   }
 
   // --- XỬ LÝ XÁC NHẬN GHI HÌNH ĐẦU BUỔI HỌP ---
@@ -163,6 +571,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
 
   sendReaction(emoji: string) {
+    this.isReactionPickerOpen = false;
     clearTimeout(this.reactionCloseTimer);
     this.spawnFloatingReaction(emoji, 'Bạn');
 
@@ -210,15 +619,15 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   loadChatHistory() {
     this.meetingService.getChatHistory(this.roomId).subscribe({
       next: (messages: any[]) => {
-        this.chatMessagesList = messages.map(msg => ({
-          senderId: msg.senderId,
-          message: msg.message,
-          timestamp: new Date(msg.timestamp)
-        }));
+        const history = messages.map(msg => ({ ...msg, timestamp: new Date(msg.timestamp) }));
+        const messagesById = new Map(history.concat(this.chatMessagesList).map(msg => [msg.id, msg]));
+        this.chatMessagesList = Array.from(messagesById.values()).sort((a, b) =>
+          a.timestamp.getTime() - b.timestamp.getTime() || a.id - b.id);
         this.cdr.detectChanges();
         this.scrollChatToBottom();
       },
       error: (err) => {
+        this.chatHistoryLoaded = false;
         console.error('Error loading chat history:', err);
         this.errorMessage = 'Không thể tải lịch sử chat. Vui lòng thử lại.';
         this.cdr.detectChanges();
@@ -236,30 +645,17 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
 
   async startWebRTC() {
-    try {
-      const permissionStatus = await navigator.permissions.query({ name: 'camera' as PermissionName });
-      if (this.leaving) return;
-      if (permissionStatus.state === 'denied') {
-        this.errorMessage = 'Quyền truy cập camera bị từ chối. Vui lòng cấp quyền trong cài đặt trình duyệt.';
-        this.cdr.detectChanges();
-        return;
-      }
-
-      this.localStream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
-      this.localStream.getAudioTracks().forEach(track => track.enabled = this.micEnabled);
-      this.localStream.getVideoTracks().forEach(track => track.enabled = this.videoEnabled);
-      const localVideo = document.getElementById('localVideo') as HTMLVideoElement;
-      localVideo.srcObject = this.localStream;
-      this.syncRecordingAudio();
-    } catch (err) {
-      if (this.leaving) return;
-      console.error('Error accessing media devices:', err);
-      this.errorMessage = 'Không thể truy cập camera hoặc microphone. Vui lòng kiểm tra quyền truy cập.';
-      this.cdr.detectChanges();
+    const stream = await this.preview.enterRoom();
+    if (this.leaving) { stream.getTracks().forEach(t => t.stop()); return; }
+    this.localStream = stream;
+    this.videoEnabled = this.preview.videoOn;
+    this.micEnabled = this.preview.audioOn;
+    const video = document.getElementById('localVideo') as HTMLVideoElement;
+    if (video) {
+      video.srcObject = stream;
+      if (stream.getVideoTracks().length) void video.play().catch(() => {});
     }
+    this.syncRecordingAudio();
   }
 
   async toggleScreenShare() {
@@ -278,6 +674,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
         }
         this.screenStream = stream;
         this.isScreenSharing = true;
+        this.focusedTileId = 'screen';
+        console.log('Screen stream initialized with tracks:', this.screenStream.getTracks());
 
         this.cdr.detectChanges();
         setTimeout(() => {
@@ -285,20 +683,27 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
           if (localScreen && this.screenStream) {
             localScreen.srcObject = this.screenStream;
             localScreen.play().catch((err) => console.error('Error playing local screen:', err));
+            console.log('Assigned screen stream to localScreen element');
+          } else {
+            console.error('localScreen element or screenStream not found');
           }
         }, 100);
 
         const screenTrack = this.screenStream.getVideoTracks()[0];
-        this.peerConnections.forEach((peerConnection) => {
+        this.peerConnections.forEach((peerConnection, peerId) => {
           const videoSender = peerConnection.getSenders().find(sender => sender.track?.kind === 'video');
           if (videoSender && screenTrack) {
-            videoSender.replaceTrack(screenTrack).catch(err => console.error('Error replacing track:', err));
+            videoSender.replaceTrack(screenTrack).then(() => {
+              console.log('Replaced video track with screen track for peer:', peerId);
+            }).catch(err => console.error('Error replacing track:', err));
           } else if (screenTrack) {
             peerConnection.addTrack(screenTrack, this.screenStream!);
+            console.log('Added screen track to peer:', peerId);
           }
         });
 
         screenTrack.onended = () => {
+          console.log('Screen sharing ended by user');
           this.stopScreenShare();
         };
 
@@ -317,24 +722,29 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
 
   stopScreenShare() {
+    if (this.focusedTileId === 'screen') this.returnToGallery();
     this.screenRequestVersion++;
     if (this.screenStream) {
       this.screenStream.getTracks().forEach(track => track.stop());
       this.screenStream = null;
       this.isScreenSharing = false;
+      console.log('Stopped screen sharing');
 
       const localScreen = document.getElementById('localScreen') as HTMLVideoElement;
       if (localScreen) {
         localScreen.srcObject = null;
+        console.log('Cleared localScreen srcObject');
       }
 
       if (this.localStream) {
         const videoTrack = this.localStream.getVideoTracks()[0];
         if (videoTrack) {
-          this.peerConnections.forEach((peerConnection) => {
+          this.peerConnections.forEach((peerConnection, peerId) => {
             const videoSender = peerConnection.getSenders().find(sender => sender.track?.kind === 'video');
             if (videoSender) {
-              videoSender.replaceTrack(videoTrack).catch(err => console.error('Error restoring track:', err));
+              videoSender.replaceTrack(videoTrack).then(() => {
+                console.log('Restored camera video track for peer:', peerId);
+              }).catch(err => console.error('Error restoring track:', err));
             }
           });
         }
@@ -536,9 +946,48 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     }
   }
 
-  connectWebSocket() {
+  async connectWebSocket() {
+    if (this.leaving || this.connecting || (this.ws && this.ws.readyState < WebSocket.CLOSING)) return;
+    this.connecting = true;
+    try {
+      const result = await this.admissionApi.ticket(this.roomId).toPromise();
+      if (this.leaving) return;
+      if (!result || typeof result.ticket !== 'string' || !result.ticket.trim()) {
+        this.admissionError = 'Máy chủ chưa cấp vé kết nối phòng hợp lệ. Vui lòng thử kết nối lại.';
+        return;
+      }
+      this.clearAdmissionTransportError();
+      if (!this.admitted) {
+        this.admitted = true;
+        this.cdr.detectChanges();
+        this.iceConfigReady = this.meetingService.getIceConfig().toPromise().then(config => {
+          this.iceConfig = config;
+        }).catch(() => {
+          this.toast.warning('Chưa tải được cấu hình chuyển tiếp video. Kết nối khác mạng có thể thất bại.');
+        });
+        this.mediaReady = Promise.all([this.startWebRTC(), this.iceConfigReady]).then(() => {
+          if (!this.leaving && !this.hasPromptedRecordOnJoin && !this.isRecording) {
+            this.hasPromptedRecordOnJoin = true;
+            this.showRecordStartPrompt = true;
+            this.cdr.detectChanges();
+          }
+        });
+      }
+      this.openWebSocket(result.ticket);
+    } catch (err) {
+      this.joinRequested = false;
+      this.admissionFailure(err, true);
+      if (this.admitted && [401, 403, 404, 409].includes(err.status)) {
+        this.toast.error(this.admissionError); this.finishExit();
+      }
+    }
+    finally { this.connecting = false; }
+  }
+
+  private openWebSocket(ticket: string) {
     if (this.leaving) return;
-    const socket = new WebSocket('ws://localhost:8081/signaling');
+    this.chatHistoryLoaded = false;
+    const socket = new WebSocket(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/signaling`);
     this.ws = socket;
 
     this.ws.onopen = () => {
@@ -553,14 +1002,17 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
           this.ws.send(JSON.stringify({ type: 'heartbeat' }));
         }
       }, 10000);
+      console.log('WebSocket connected for participant:', this.participantId);
+      this.reconnectAttempts = 0;
       this.ws?.send(
         JSON.stringify({
           roomId: this.roomId,
           senderId: this.participantId,
           type: 'new-participant',
-          token: this.jwtService.getToken(),
+          ticket,
         })
       );
+      // Recover a missed initial snapshot and expose HTTP errors in the member panel.
       clearTimeout(this.rolesRefreshTimer);
       this.rolesRefreshTimer = setTimeout(() => this.refreshRoles(), 1000);
     };
@@ -569,118 +1021,102 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       if (this.leaving || this.ws !== socket) return;
       try {
         const data = event.data;
-        if (typeof data !== 'string' || data.trim() === '') return;
+        if (typeof data !== 'string' || data.trim() === '') {
+          console.warn('Received empty or invalid WebSocket message:', data);
+          return;
+        }
 
         let signal;
         try {
           signal = JSON.parse(data);
         } catch (err) {
+          console.error('Error parsing WebSocket message:', data, err);
           return;
         }
+
+        console.log('Received signal:', signal);
 
         if (signal.type === 'meeting-error') {
           this.handleMeetingEvent(signal);
           return;
         }
 
-        if (signal.roomId !== this.roomId) return;
+        if (signal.roomId !== this.roomId) {
+          console.log('Ignoring signal for different room:', signal.roomId);
+          return;
+        }
 
         if (this.handleMeetingEvent(signal)) return;
 
-        if (['offer', 'answer', 'ice-candidate', 'new-participant'].includes(signal.type)) {
+        if (signal.type === 'chat-error') {
+          this.toast.error(signal.message);
+          return;
+        }
+        if (signal.type === 'chat-message') {
+          if (!this.chatMessagesList.some(message => message.id === signal.id)) {
+            this.chatMessagesList.push({
+              id: signal.id,
+              senderId: signal.senderId,
+              message: signal.message,
+              timestamp: new Date(signal.timestamp)
+            });
+          }
+          this.hasNewMessages = !this.isChatOpen && signal.senderId !== this.participantId;
+          this.cdr.detectChanges();
+          this.scrollChatToBottom();
+          return;
+        }
+
+        // Room state and heartbeats remain responsive while media permission is pending.
+        if (['offer', 'answer', 'ice-candidate', 'new-participant', 'request-offer'].includes(signal.type)) {
           await this.mediaReady;
           if (this.leaving || this.ws !== socket) return;
         }
 
         const peerId = signal.senderId;
         if (signal.type === 'new-participant') this.disconnectedPeers.delete(peerId);
-        if (peerId === this.participantId) return;
-        if (this.disconnectedPeers.has(peerId)) return;
-
-        let peerConnection = this.peerConnections.get(peerId);
-        const nonRtcTypes = ['new-participant', 'participant-left', 'status-update', 'chat-message'];
-        if (!peerConnection && !nonRtcTypes.includes(signal.type)) {
-          peerConnection = this.createPeerConnection(peerId);
-          this.peerConnections.set(peerId, peerConnection);
+        if (peerId === this.participantId) {
+          console.log('Ignoring signal from self');
+          return;
         }
 
-        if (signal.type === 'offer' || signal.type === 'answer') {
-          if (!this.signalQueue.has(peerId)) {
-            this.signalQueue.set(peerId, []);
-          }
-          this.signalQueue.get(peerId)!.push({ type: signal.type, signal });
-          await this.processSignalQueue(peerId);
-        } else if (signal.type === 'ice-candidate') {
-          if (peerConnection && signal.candidate && signal.candidate.candidate) {
-            if (peerConnection.remoteDescription) {
-              await peerConnection.addIceCandidate(new RTCIceCandidate(signal.candidate));
-            } else {
-              if (!this.pendingIceCandidates.has(peerId)) {
-                this.pendingIceCandidates.set(peerId, []);
-              }
-              this.pendingIceCandidates.get(peerId)!.push(new RTCIceCandidate(signal.candidate));
-            }
-          }
-        } else if (signal.type === 'new-participant') {
-          if (!this.peers.some(peer => peer.id === peerId) && !this.disconnectedPeers.has(peerId)) {
-            this.peers = [...this.peers, { id: peerId, videoEnabled: true, micEnabled: true, handRaised: false }];
-            this.cdr.detectChanges();
-          }
-          this.sendStatusUpdate();
+        if (this.disconnectedPeers.has(peerId)) {
+          console.log(`Ignoring signal from disconnected peer: ${peerId}, type: ${signal.type}`);
+          return;
+        }
 
-          if (!this.peerConnections.has(peerId)) {
-            peerConnection = this.createPeerConnection(peerId);
-            this.peerConnections.set(peerId, peerConnection);
-            const offer = await peerConnection.createOffer();
-            await peerConnection.setLocalDescription(offer);
-            this.ws?.send(
-              JSON.stringify({
-                roomId: this.roomId,
-                senderId: this.participantId,
-                targetParticipantId: peerId,
-                type: 'offer',
-                sdp: peerConnection.localDescription,
-              })
-            );
+        if (['offer', 'answer', 'ice-candidate', 'new-participant', 'request-offer'].includes(signal.type)) {
+          this.ensurePeerTile(peerId);
+          if (!this.peerConnections.has(peerId)) this.createPeerConnection(peerId);
+          const negotiation = this.negotiations.get(peerId)!;
+          if (signal.type === 'new-participant') {
+            if (this.participantId < peerId) await negotiation.offer();
+          } else if (signal.type === 'request-offer') {
+            if (this.participantId < peerId) await this.recreatePeerConnection(peerId);
+          } else {
+            await negotiation.receive(signal);
           }
         } else if (signal.type === 'participant-left') {
+          console.log('Participant left:', peerId);
           this.cleanupPeer(peerId);
         } else if (signal.type === 'status-update') {
-          if (signal.status?.reaction?.emoji) {
-            this.spawnFloatingReaction(signal.status.reaction.emoji, peerId);
+          this.updateMemberMedia(peerId, signal.status);
+          console.log('Received status update from:', peerId, signal.status);
+          if (signal.status?.reaction && this.availableReactions.includes(signal.status.reaction.emoji)) {
+            this.spawnFloatingReaction(signal.status.reaction.emoji, this.participantDisplayName(peerId));
           }
-
-          const prevPeer = this.peers.find(p => p.id === peerId);
-          const newlyRaised = !prevPeer?.handRaised && !!signal.status.handRaised;
-          if (newlyRaised) {
-            this.toast.info(`${peerId} vừa giơ tay phát biểu ✋`, '', { timeOut: 3000 });
-          }
-
           this.peers = this.peers.map(peer =>
             peer.id === peerId
-              ? {
-                  ...peer,
-                  videoEnabled: signal.status.videoEnabled,
-                  micEnabled: signal.status.micEnabled,
-                  handRaised: !!signal.status.handRaised
-                }
+              ? { ...peer, videoEnabled: signal.status.videoEnabled, micEnabled: signal.status.micEnabled, handRaised: !!signal.status.handRaised }
               : peer
           );
           this.cdr.detectChanges();
-        } else if (signal.type === 'chat-message') {
-          this.chatMessagesList.push({
-            senderId: peerId,
-            message: signal.message,
-            timestamp: new Date()
-          });
-          if (!this.isChatOpen) {
-            this.hasNewMessages = true;
-          }
-          this.cdr.detectChanges();
-          this.scrollChatToBottom();
+
         }
       } catch (err) {
         console.error('Error processing WebSocket message:', err);
+        this.errorMessage = 'Lỗi xử lý tin nhắn WebSocket. Vui lòng thử lại.';
+        this.cdr.detectChanges();
       }
     };
 
@@ -702,12 +1138,15 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
         this.finishExit();
         return;
       }
+      console.log('WebSocket closed, code:', event.code, 'reason:', event.reason);
       if (this.reconnectAttempts < this.maxReconnectAttempts) {
+        console.log(`Reconnecting WebSocket, attempt ${this.reconnectAttempts + 1}`);
         this.reconnectTimer = setTimeout(() => {
           this.reconnectAttempts++;
           this.connectWebSocket();
         }, 3000);
       } else {
+        console.error('Max reconnect attempts reached. Please refresh the page.');
         this.errorMessage = 'Mất kết nối với server. Vui lòng làm mới trang.';
         this.cdr.detectChanges();
       }
@@ -715,7 +1154,9 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
 
   sendChatMessage() {
-    if (!this.chatInput.trim()) return;
+    if (!this.chatInput.trim()) {
+      return;
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       this.errorMessage = 'Không thể gửi tin nhắn. Kết nối WebSocket không hoạt động.';
       this.cdr.detectChanges();
@@ -732,11 +1173,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
     try {
       this.ws.send(JSON.stringify(chatMessage));
-      this.chatMessagesList.push({
-        senderId: this.participantId,
-        message: message,
-        timestamp: new Date()
-      });
+
       this.chatInput = '';
       this.hasNewMessages = false;
       this.cdr.detectChanges();
@@ -748,8 +1185,134 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     }
   }
 
+  isNoteOpen = false;
+  noteLoaded = false;
+  noteBusy = false;
+  noteContent = '';
+  savedNote = '';
+  noteEntries: MeetingNoteEntry[] = [];
+  selectedNoteId: number | null = null;
+  noteStatus = '';
+  downloadingMeetingText = false;
+  showDownloadFormats = false;
+
+  downloadMeetingText(format: 'txt' | 'docx'): void {
+    this.showDownloadFormats = false;
+    this.downloadingMeetingText = true;
+    this.meetingService.downloadMeetingText(this.roomId, format).subscribe(() => {
+      this.downloadingMeetingText = false;
+    }, error => {
+      this.downloadingMeetingText = false;
+      this.noteStatus = error instanceof Error ? error.message : 'Không tải được tệp. Vui lòng thử lại.';
+    });
+  }
+
+  notePosition: { x: number; y: number } | null = null;
+  private noteDrag: { pointerId: number; offsetX: number; offsetY: number } | null = null;
+
+  startNoteDrag(event: PointerEvent, panel: HTMLElement): void {
+    if (!event.isPrimary || event.button !== 0) {
+      return;
+    }
+    const handle = event.currentTarget as HTMLElement;
+    const bounds = panel.getBoundingClientRect();
+    this.noteDrag = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX - bounds.left,
+      offsetY: event.clientY - bounds.top
+    };
+    handle.setPointerCapture(event.pointerId);
+  }
+
+  moveNoteDrag(event: PointerEvent, panel: HTMLElement): void {
+    const drag = this.noteDrag;
+    if (drag && drag.pointerId === event.pointerId) {
+      this.positionNote(panel, event.clientX - drag.offsetX, event.clientY - drag.offsetY);
+    }
+  }
+
+  endNoteDrag(event: PointerEvent): void {
+    if (this.noteDrag?.pointerId === event.pointerId) {
+      this.noteDrag = null;
+    }
+  }
+
+  moveNoteWithKeyboard(event: KeyboardEvent, panel: HTMLElement): void {
+    const directions = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
+    const movement = directions[event.key];
+    if (!Array.isArray(movement)) {
+      return;
+    }
+    event.preventDefault();
+    const bounds = panel.getBoundingClientRect();
+    this.positionNote(panel, bounds.left + movement[0], bounds.top + movement[1]);
+  }
+
+  keepNoteInView(panel: HTMLElement): void {
+    if (this.notePosition) {
+      this.positionNote(panel, this.notePosition.x, this.notePosition.y);
+    }
+  }
+
+  private positionNote(panel: HTMLElement, x: number, y: number): void {
+    const bounds = panel.getBoundingClientRect();
+    this.notePosition = {
+      x: Math.max(0, Math.min(x, document.documentElement.clientWidth - bounds.width)),
+      y: Math.max(0, Math.min(y, document.documentElement.clientHeight - bounds.height))
+    };
+  }
+
+  toggleNote(): void {
+    this.noteDrag = null;
+    this.notePosition = null;
+    this.showDownloadFormats = false;
+    this.isNoteOpen = !this.isNoteOpen;
+    if (this.isNoteOpen && !this.noteLoaded && !this.noteBusy) {
+      this.noteBusy = true;
+      this.noteStatus = 'Đang tải ghi chú…';
+      this.meetingService.getNotes(this.roomId).subscribe(entries => {
+        this.noteEntries = entries;
+        this.selectNote(entries[0]?.id ?? null);
+        this.noteLoaded = true;
+        this.noteBusy = false;
+        this.noteStatus = '';
+      }, () => {
+        this.noteBusy = false;
+        this.noteStatus = 'Không tải được ghi chú. Đóng và mở lại để thử lại.';
+      });
+    }
+  }
+
+  selectNote(id: number | null): void {
+    this.selectedNoteId = id;
+    this.noteContent = this.savedNote = this.noteEntries.find(note => note.id === id)?.content ?? '';
+    this.noteStatus = '';
+    this.showDownloadFormats = false;
+  }
+
+  saveNote(): void {
+    if (!this.noteLoaded || this.noteBusy || this.noteContent === this.savedNote
+      || (this.selectedNoteId === null && !this.noteContent.trim())) {
+      return;
+    }
+    this.noteBusy = true;
+    this.noteStatus = 'Đang lưu…';
+    this.meetingService.saveNote(this.roomId, this.selectedNoteId, this.noteContent).subscribe(note => {
+      this.noteEntries = this.selectedNoteId === null
+        ? [...this.noteEntries, note]
+        : this.noteEntries.map(entry => entry.id === note.id ? note : entry);
+      this.selectNote(note.id);
+      this.noteBusy = false;
+      this.noteStatus = 'Đã lưu ghi chú.';
+    }, () => {
+      this.noteBusy = false;
+      this.noteStatus = 'Không lưu được. Bạn có thể thử lại.';
+    });
+  }
+
   toggleChat() {
     this.isChatOpen = !this.isChatOpen;
+    if (this.isChatOpen) { this.isAiOpen = false; }
     if (this.isChatOpen) {
       this.hasNewMessages = false;
       this.scrollChatToBottom();
@@ -757,131 +1320,120 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
+  private ensurePeerTile(peerId: string): void {
+    if (!this.peers.some(peer => peer.id === peerId)) {
+      this.peers = [...this.peers, { id: peerId, videoEnabled: true, micEnabled: true }];
+      this.mediaStates.set(peerId, 'Đang kết nối video…');
+      this.cdr.detectChanges();
+    }
+  }
+
   cleanupPeer(peerId: string) {
+    const media = { ...this.memberMedia }; delete media[peerId]; this.memberMedia = media;
+    if (this.focusedTileId === 'peer:' + peerId) this.returnToGallery();
     this.disconnectedPeers.add(peerId);
-    const peerConnection = this.peerConnections.get(peerId);
-    if (peerConnection) {
-      peerConnection.close();
-      this.peerConnections.delete(peerId);
-      this.syncRecordingAudio();
+    clearTimeout(this.recoveryTimers.get(peerId));
+    this.recoveryTimers.delete(peerId);
+    this.recoveryAttempts.delete(peerId);
+    this.negotiations.get(peerId)?.stop();
+    this.negotiations.delete(peerId);
+    const pc = this.peerConnections.get(peerId);
+    this.peerConnections.delete(peerId);
+    if (pc) {
+      pc.onconnectionstatechange = null;
+      pc.oniceconnectionstatechange = null;
+      pc.ontrack = null;
+      pc.onicecandidate = null;
+      pc.close();
     }
-    this.signalQueue.delete(peerId);
-    this.pendingIceCandidates.delete(peerId);
-
-    if (this.peers.some(peer => peer.id === peerId)) {
-      this.peers = this.peers.filter(peer => peer.id !== peerId);
-    }
-
-    const videoElement = document.getElementById(`peerVideo-${peerId}`) as HTMLVideoElement;
-    if (videoElement) {
-      videoElement.srcObject = null;
-      videoElement.remove();
-    }
+    this.syncRecordingAudio();
+    this.mediaStates.delete(peerId);
+    this.peers = this.peers.filter(peer => peer.id !== peerId);
     this.cdr.detectChanges();
   }
 
-  async processSignalQueue(peerId: string) {
-    if (this.disconnectedPeers.has(peerId)) {
-      this.signalQueue.delete(peerId);
-      return;
-    }
-
-    const queue = this.signalQueue.get(peerId);
-    if (!queue || queue.length === 0) return;
-
-    const peerConnection = this.peerConnections.get(peerId);
-    if (!peerConnection) {
-      this.signalQueue.delete(peerId);
-      return;
-    }
-
-    const { type, signal } = queue[0];
-
-    try {
-      if (type === 'offer') {
-        if (!signal.sdp || !signal.sdp.type || !signal.sdp.sdp || typeof signal.sdp.sdp !== 'string' || !signal.sdp.sdp.startsWith('v=')) {
-          queue.shift();
-          await this.processSignalQueue(peerId);
-          return;
-        }
-        if (peerConnection.signalingState !== 'stable') {
-          setTimeout(() => this.processSignalQueue(peerId), 100);
-          return;
-        }
-        await peerConnection.setRemoteDescription(new RTCSessionDescription(signal.sdp));
-        if (this.pendingIceCandidates.has(peerId)) {
-          const candidates = this.pendingIceCandidates.get(peerId)!;
-          for (const candidate of candidates) {
-            await peerConnection.addIceCandidate(candidate);
-          }
-          this.pendingIceCandidates.delete(peerId);
-        }
-        const answer = await peerConnection.createAnswer();
-        await peerConnection.setLocalDescription(answer);
-        this.ws?.send(
-          JSON.stringify({
-            roomId: this.roomId,
-            senderId: this.participantId,
-            targetParticipantId: peerId,
-            type: 'answer',
-            sdp: peerConnection.localDescription,
-          })
-        );
-      } else if (type === 'answer') {
-        if (!signal.sdp || !signal.sdp.type || !signal.sdp.sdp || typeof signal.sdp.sdp !== 'string' || !signal.sdp.sdp.startsWith('v=')) {
-          queue.shift();
-          await this.processSignalQueue(peerId);
-          return;
-        }
-        if (peerConnection.signalingState !== 'have-local-offer') {
-          setTimeout(() => this.processSignalQueue(peerId), 100);
-          return;
-        }
-        await peerConnection.setRemoteDescription(new RTCSessionDescription(signal.sdp));
-        if (this.pendingIceCandidates.has(peerId)) {
-          const candidates = this.pendingIceCandidates.get(peerId)!;
-          for (const candidate of candidates) {
-            await peerConnection.addIceCandidate(candidate);
-          }
-          this.pendingIceCandidates.delete(peerId);
-        }
+  private scheduleRecovery(peerId: string, pc: RTCPeerConnection, delay: number): void {
+    if (this.recoveryTimers.has(peerId) || this.leaving || this.peerConnections.get(peerId) !== pc) return;
+    if (pc.connectionState === 'connected' && pc.iceConnectionState === 'connected') return;
+    this.mediaStates.set(peerId, delay === 20000 ? 'Đang kết nối video…' : 'Đang kết nối lại video…');
+    this.cdr.detectChanges();
+    this.recoveryTimers.set(peerId, setTimeout(async () => {
+      this.recoveryTimers.delete(peerId);
+      if (this.leaving || this.peerConnections.get(peerId) !== pc || pc.connectionState === 'connected') return;
+      const attempts = this.recoveryAttempts.get(peerId) || 0;
+      if (attempts >= 3) {
+        this.mediaStates.set(peerId, 'Chưa nhận được video. Kiểm tra kết nối mạng rồi bấm Thử lại.');
+        this.cdr.detectChanges();
+        return;
       }
-      queue.shift();
-      await this.processSignalQueue(peerId);
-    } catch (err) {
-      queue.shift();
-      await this.processSignalQueue(peerId);
-    }
+      this.recoveryAttempts.set(peerId, attempts + 1);
+      try {
+        // Roll back an unanswered offer before a bounded ICE restart.
+        await this.recreatePeerConnection(peerId);
+      } catch (err) {
+        console.warn('Peer recovery failed', peerId, (err as Error).name);
+      }
+      this.scheduleRecovery(peerId, pc, 12000);
+    }, delay));
+  }
+
+  async retryPeer(peerId: string): Promise<void> {
+    await this.iceConfigReady;
+    try { this.iceConfig = await this.meetingService.getIceConfig().toPromise(); }
+    catch { this.toast.warning('Chưa tải lại được cấu hình TURN. Đang thử với cấu hình hiện tại.'); }
+    const pc = this.peerConnections.get(peerId);
+    if (!pc || this.leaving) return;
+    clearTimeout(this.recoveryTimers.get(peerId));
+    this.recoveryTimers.delete(peerId);
+    this.recoveryAttempts.set(peerId, 0);
+    this.scheduleRecovery(peerId, pc, 0);
   }
 
   createPeerConnection(peerId: string): RTCPeerConnection {
     if (this.disconnectedPeers.has(peerId)) {
+      console.log(`Prevented creating peer connection for disconnected peer: ${peerId}`);
       throw new Error(`Peer ${peerId} is disconnected`);
     }
 
-    const peerConnection = new RTCPeerConnection({
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-      ],
-    });
+    const existing = this.peerConnections.get(peerId);
+    if (existing) return existing;
+    const peerConnection = new RTCPeerConnection(this.iceConfig);
+    this.peerConnections.set(peerId, peerConnection);
+    this.negotiations.set(peerId, new PeerNegotiation(peerConnection, this.participantId > peerId, description => {
+      if (this.ws?.readyState === WebSocket.OPEN && this.peerConnections.get(peerId) === peerConnection) {
+        this.ws.send(JSON.stringify({ roomId: this.roomId, targetParticipantId: peerId,
+          type: description.type, sdp: description }));
+      }
+    }));
+    this.ensurePeerTile(peerId);
 
     if (this.localStream) {
       this.localStream.getTracks().forEach((track) => {
         peerConnection.addTrack(track, this.localStream!);
+        console.log('Added track to peer:', peerId, track);
       });
-    } else {
-      this.errorMessage = 'Không có luồng video cục bộ. Vui lòng kiểm tra camera/microphone.';
-      this.cdr.detectChanges();
+    }
+    // Reserve both m-lines even when joining with devices off. Later enabling
+    // devices uses replaceTrack instead of rebuilding/renegotiating the room.
+    if (typeof peerConnection.addTransceiver === 'function') {
+      for (const kind of ['audio', 'video']) {
+        if (!peerConnection.getTransceivers().some(t => t.receiver.track.kind === kind))
+          peerConnection.addTransceiver(kind, { direction: 'sendrecv' });
+      }
     }
 
     if (this.screenStream) {
       this.screenStream.getTracks().forEach((track) => {
         peerConnection.addTrack(track, this.screenStream!);
+        console.log('Added screen track to peer:', peerId, track);
       });
     }
 
     peerConnection.ontrack = (e) => {
-      if (this.disconnectedPeers.has(peerId)) return;
+      if (this.disconnectedPeers.has(peerId)) {
+        console.log(`Ignoring ontrack event for disconnected peer: ${peerId}`);
+        return;
+      }
 
       this.syncRecordingAudio();
       if (e.streams && e.streams[0]) {
@@ -889,8 +1441,9 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
         let videoElement = document.getElementById(`peerVideo-${peerId}`) as HTMLVideoElement;
 
         if (!videoElement) {
+          console.log('Creating video element for peer:', peerId);
           if (!this.peers.some(peer => peer.id === peerId)) {
-            this.peers = [...this.peers, { id: peerId, videoEnabled: true, micEnabled: true, handRaised: false }];
+            this.peers = [...this.peers, { id: peerId, videoEnabled: true, micEnabled: true }];
             this.cdr.detectChanges();
           }
           setTimeout(() => {
@@ -899,28 +1452,37 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
               if (videoElement.srcObject !== remoteStream) {
                 videoElement.srcObject = remoteStream;
                 videoElement.play().catch((err) => {
+                  console.error('Error playing video for peer:', peerId, err);
                   if (err.name === 'NotAllowedError') {
                     this.errorMessage = 'Vui lòng tương tác với trang (nhấp chuột) để phát video.';
                     this.cdr.detectChanges();
                   }
                 });
+                console.log('Assigned stream to video element for peer:', peerId);
               }
+            } else {
+              console.error('Video element not found or peer disconnected for peer:', peerId);
             }
           }, 500);
         } else if (videoElement.srcObject !== remoteStream && !this.disconnectedPeers.has(peerId)) {
           videoElement.srcObject = remoteStream;
           videoElement.play().catch((err) => {
+            console.error('Error playing video for peer:', peerId, err);
             if (err.name === 'NotAllowedError') {
               this.errorMessage = 'Vui lòng tương tác với trang (nhấp chuột) để phát video.';
               this.cdr.detectChanges();
             }
           });
+          console.log('Assigned stream to existing video element for peer:', peerId);
         }
+      } else {
+        console.warn('No remote stream received for peer:', peerId);
       }
     };
 
     peerConnection.onicecandidate = (e) => {
       if (e.candidate) {
+        console.log('Sending ICE candidate to:', peerId);
         this.ws?.send(
           JSON.stringify({
             roomId: this.roomId,
@@ -930,71 +1492,75 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
             candidate: e.candidate,
           })
         );
+      } else {
+        console.log('End of ICE candidates for peer:', peerId);
       }
     };
 
-    peerConnection.onconnectionstatechange = () => {
-      if (peerConnection.connectionState === 'disconnected' || peerConnection.connectionState === 'closed') {
-        this.cleanupPeer(peerId);
-      } else if (peerConnection.connectionState === 'failed') {
-        this.recreatePeerConnection(peerId);
+    const updateConnection = () => {
+      if (this.leaving || this.peerConnections.get(peerId) !== peerConnection) return;
+      console.info('WebRTC peer state', peerId, peerConnection.connectionState,
+        peerConnection.iceConnectionState, peerConnection.signalingState);
+      if (peerConnection.connectionState === 'connected') {
+        clearTimeout(this.recoveryTimers.get(peerId));
+        this.recoveryTimers.delete(peerId);
+        this.recoveryAttempts.delete(peerId);
+        this.syncRecordingAudio();
+    this.mediaStates.delete(peerId);
+        this.sendStatusUpdate();
+      } else if (peerConnection.connectionState === 'failed' || peerConnection.iceConnectionState === 'failed') {
+        this.scheduleRecovery(peerId, peerConnection, 1000);
+      } else if (peerConnection.connectionState === 'disconnected' || peerConnection.iceConnectionState === 'disconnected') {
+        this.scheduleRecovery(peerId, peerConnection, 8000);
       }
+      this.cdr.detectChanges();
     };
-
-    peerConnection.oniceconnectionstatechange = () => {
-      if (peerConnection.iceConnectionState === 'disconnected' || peerConnection.iceConnectionState === 'closed') {
-        this.cleanupPeer(peerId);
-      } else if (peerConnection.iceConnectionState === 'failed') {
-        this.recreatePeerConnection(peerId);
-      }
-    };
+    peerConnection.onconnectionstatechange = updateConnection;
+    peerConnection.oniceconnectionstatechange = updateConnection;
+    // Also detect connections that never progress beyond 'new'/'checking'.
+    this.scheduleRecovery(peerId, peerConnection, 20000);
 
     return peerConnection;
   }
 
   async recreatePeerConnection(peerId: string) {
-    if (this.disconnectedPeers.has(peerId)) return;
-
-    let peerConnection = this.peerConnections.get(peerId);
-    if (peerConnection) {
-      peerConnection.close();
-      this.peerConnections.delete(peerId);
-      this.syncRecordingAudio();
-    }
-
-    peerConnection = this.createPeerConnection(peerId);
-    this.peerConnections.set(peerId, peerConnection);
-
-    try {
-      const offer = await peerConnection.createOffer();
-      await peerConnection.setLocalDescription(offer);
-      this.ws?.send(
-        JSON.stringify({
-          roomId: this.roomId,
-          senderId: this.participantId,
-          targetParticipantId: peerId,
-          type: 'offer',
-          sdp: peerConnection.localDescription,
-        })
-      );
-    } catch (err) {
-      this.errorMessage = 'Lỗi khi tạo lại kết nối với người tham gia. Vui lòng thử lại.';
-      this.cdr.detectChanges();
+    if (this.leaving || this.disconnectedPeers.has(peerId)) return;
+    const pc = this.peerConnections.get(peerId);
+    if (!pc) return;
+    // Refresh expiring TURN credentials before recovery, including long meetings.
+    try { this.iceConfig = await this.meetingService.getIceConfig().toPromise(); }
+    catch { /* A temporary config API failure must not block a direct ICE restart. */ }
+    if (this.leaving || this.peerConnections.get(peerId) !== pc) return;
+    if (pc.connectionState === 'connected' && pc.iceConnectionState === 'connected') return;
+    pc.setConfiguration(this.iceConfig);
+    // One deterministic offerer per pair prevents simultaneous recovery loops.
+    if (this.participantId < peerId) await this.negotiations.get(peerId)?.offer(true);
+    else if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ roomId: this.roomId, type: 'request-offer', targetParticipantId: peerId }));
     }
   }
 
-  toggleMic() {
-    this.micEnabled = !this.micEnabled;
-    this.localStream?.getAudioTracks().forEach((track) => {
-      track.enabled = this.micEnabled;
-    });
-    this.sendStatusUpdate();
-  }
+  async toggleMic(): Promise<void> { await this.preview.setEnabled('audio', !this.micEnabled); }
 
   roleLabel(name: string): string {
     const member = this.roles && this.roles.participants.find(p => p.userName === name);
     return member && member.role === 'HOST' ? 'Host' : member && member.role === 'CO_HOST' ? 'Co-Host' : '';
   }
+
+  participantDisplayName(name: string): string {
+    const member = this.roles?.participants.find(participant => participant.userName === name);
+    return member?.displayName?.trim() || name?.trim() || '';
+  }
+
+  avatarInitial(name: string): string {
+    return avatarInitial(this.participantDisplayName(name), name);
+  }
+
+  googleAvatarUrl(name: string): string | null {
+    return this.roles?.participants.find(participant => participant.userName === name)?.googleAvatarUrl || null;
+  }
+
+  readonly avatarColor = avatarColor;
 
   refreshRoles(): void {
     if (this.leaving) return;
@@ -1009,16 +1575,76 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
 
   toggleParticipants(): void {
+    this.isMoreOpen = false;
+    this.isReactionPickerOpen = false;
     this.isParticipantsOpen = !this.isParticipantsOpen;
     if (this.isParticipantsOpen) this.refreshRoles();
+  }
+
+  startParticipantsDrag(event: PointerEvent, panel: HTMLElement): void {
+    if (this.isMobileLayout) return;
+    if (!event.isPrimary || event.button !== 0) return;
+    const bounds = panel.getBoundingClientRect();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    this.participantsDragOffset = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+  }
+
+  moveParticipantsDrag(event: PointerEvent, panel: HTMLElement): void {
+    const offset = this.participantsDragOffset;
+    if (!offset || !(event.currentTarget as HTMLElement).hasPointerCapture(event.pointerId)) return;
+    this.setParticipantsPosition(event.clientX - offset.x, event.clientY - offset.y, panel);
+  }
+
+  moveParticipantsWithKey(event: KeyboardEvent, panel: HTMLElement): void {
+    const steps: { [key: string]: { x: number; y: number } } = {
+      ArrowLeft: { x: -16, y: 0 },
+      ArrowRight: { x: 16, y: 0 },
+      ArrowUp: { x: 0, y: -16 },
+      ArrowDown: { x: 0, y: 16 }
+    };
+    const step = steps[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const bounds = panel.getBoundingClientRect();
+    this.setParticipantsPosition(bounds.left + step.x, bounds.top + step.y, panel);
+  }
+
+  fitParticipantsPopover(panel: HTMLElement): void {
+    if (!this.participantsPosition) return;
+    this.setParticipantsPosition(this.participantsPosition.x, this.participantsPosition.y, panel);
+  }
+
+  private setParticipantsPosition(x: number, y: number, panel: HTMLElement): void {
+    this.participantsPosition = {
+      x: Math.max(0, Math.min(x, document.documentElement.clientWidth - panel.offsetWidth)),
+      y: Math.max(0, Math.min(y, document.documentElement.clientHeight - panel.offsetHeight))
+    };
   }
 
   private applyRoles(state: MeetingRolesDto): void {
     if (this.leaving || (this.roles && state.version < this.roles.version)) return;
     const previous = this.roleLabel(this.participantId);
+    // Membership comes from the server, never from the media transport state.
+    const members = new Set(state.participants.map(member => member.userName));
+    for (const peer of [...this.peers]) if (!members.has(peer.id)) this.cleanupPeer(peer.id);
+    for (const member of state.participants) {
+      if (member.userName !== this.participantId) {
+        this.disconnectedPeers.delete(member.userName);
+        this.ensurePeerTile(member.userName);
+        const peerId = member.userName;
+        this.mediaReady.then(async () => {
+          if (this.leaving || !this.roles?.participants.some(p => p.userName === peerId)
+              || this.ws?.readyState !== WebSocket.OPEN || this.peerConnections.has(peerId)) return;
+          this.createPeerConnection(peerId);
+          // Recover missed join notifications; the other side may also send an offer.
+          if (this.participantId < peerId) await this.negotiations.get(peerId)?.offer();
+        }).catch(err => console.warn('Cannot initialize peer', peerId, err.name));
+      }
+    }
     this.roles = state;
     this.rolesError = '';
     this.rolesLoading = false;
+    if (!state.ended && !this.aiReady && !this.aiJoining) this.prepareAiChat();
     const current = this.roleLabel(this.participantId);
     if (previous !== current && current) this.toast.info('Vai trò hiện tại của bạn là ' + current + '.');
     if (state.ended) {
@@ -1061,6 +1687,11 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     }
     if (signal.type === 'meeting-roles-updated') {
       this.applyRoles(signal.state);
+      this.mediaReady.then(() => { if (!this.leaving) this.sendStatusUpdate(); });
+      if (!this.chatHistoryLoaded) {
+        this.chatHistoryLoaded = true;
+        this.loadChatHistory();
+      }
       return true;
     }
     if (signal.type !== 'meeting-command') return false;
@@ -1068,10 +1699,12 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       this.toast.warning('Bạn đã được quản lý phòng đưa ra khỏi cuộc họp.');
       this.finishExit();
     } else if (signal.action === 'MUTE') {
-      if (this.micEnabled) this.toggleMic();
+      void this.preview.setEnabled('audio', false);
       this.toast.info(signal.actorName + ' đã tắt micro của bạn.');
     } else if (signal.action === 'REQUEST_UNMUTE') {
       this.unmuteRequest = signal.actorName + ' đề nghị bạn bật micro.';
+    } else if (signal.action === 'REQUEST_VIDEO') {
+      this.cameraRequest = signal.actorName + ' đề nghị bạn bật camera.';
     } else if (signal.action === 'STOP_SCREEN') {
       this.stopScreenShare();
       this.toast.info(signal.actorName + ' đã dừng chia sẻ màn hình của bạn.');
@@ -1079,15 +1712,10 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     return true;
   }
 
-  toggleVideo() {
-    this.videoEnabled = !this.videoEnabled;
-    this.localStream?.getVideoTracks().forEach((track) => {
-      track.enabled = this.videoEnabled;
-    });
-    this.sendStatusUpdate();
-  }
+  async toggleVideo(): Promise<void> { await this.preview.setEnabled('video', !this.videoEnabled); }
 
   sendStatusUpdate() {
+    this.updateMemberMedia(this.participantId, { videoEnabled: this.videoEnabled, micEnabled: this.micEnabled, handRaised: this.isHandRaised });
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(
         JSON.stringify({
@@ -1101,12 +1729,13 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
           },
         })
       );
+      console.log('Sent status update:', { videoEnabled: this.videoEnabled, micEnabled: this.micEnabled });
     }
   }
 
-  copyLink() {
-    navigator.clipboard.writeText(this.roomLink);
-    alert('Đã sao chép liên kết!');
+  async copyLink(): Promise<void> {
+    try { await navigator.clipboard.writeText(this.roomLink); this.toast.success('Đã sao chép liên kết mời tham gia.'); }
+    catch (_) { this.toast.error('Chưa sao chép được liên kết. Bạn có thể sao chép địa chỉ phòng trên thanh địa chỉ.'); }
   }
 
   async disconnect() {
@@ -1145,7 +1774,15 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
   private cleanupRoom(): void {
     this.leaving = true;
+    this.preview.destroy();
+    this.memberMedia = {};
+    this.galleryStageObserver?.disconnect();
+    this.galleryStageObserver = null;
+    if (this.galleryMeasureFrame !== null) cancelAnimationFrame(this.galleryMeasureFrame);
+    this.galleryMeasureFrame = null;
+    if (this.aiRequest) { this.aiRequest.unsubscribe(); }
     clearInterval(this.intervalId);
+    clearInterval(this.admissionTimer);
     clearInterval(this.heartbeatTimer);
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.rolesRefreshTimer);
@@ -1158,9 +1795,9 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       socket.onopen = null;
       socket.close();
     }
-    if (this.isRecording) {
-      void this.stopRecording(false);
-    } else if (!this.stoppingRecording) {
+    if (this.isRecording || this.stoppingRecording) {
+      this.stopRecording(false).then(() => this.downloadRecordedBlob());
+    } else {
       this.releaseRecordingCapture();
     }
     this.stopScreenShare();
@@ -1172,9 +1809,12 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     });
     this.peerConnections.clear();
     this.peers = [];
-    this.signalQueue.clear();
-    this.pendingIceCandidates.clear();
-    this.discardRecordedBlob();
+    this.negotiations.forEach(negotiation => negotiation.stop());
+    this.negotiations.clear();
+    this.recoveryTimers.forEach(timer => clearTimeout(timer));
+    this.recoveryTimers.clear();
+    this.recoveryAttempts.clear();
+    this.mediaStates.clear();
   }
 
   ngOnDestroy() {
@@ -1191,4 +1831,5 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     const date = now.toLocaleDateString('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit' });
     this.currentTime = `${time} • ${date}`;
   }
+
 }

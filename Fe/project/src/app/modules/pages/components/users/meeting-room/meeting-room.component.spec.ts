@@ -1,4 +1,5 @@
 import { of, throwError } from 'rxjs';
+import { fakeAsync, tick, flushMicrotasks } from '@angular/core/testing';
 import { MeetingRoomComponent } from './meeting-room.component';
 
 describe('MeetingRoomComponent member flow', () => {
@@ -14,7 +15,8 @@ describe('MeetingRoomComponent member flow', () => {
   };
 
   beforeEach(async () => {
-    service = jasmine.createSpyObj('MeetingService', ['getRoles', 'getChatHistory', 'changeRoles', 'leaveMeeting']);
+    service = jasmine.createSpyObj('MeetingService', ['getRoles', 'getChatHistory', 'changeRoles', 'leaveMeeting', 'getIceConfig']);
+    service.getIceConfig.and.returnValue(of({ iceServers: [] }));
     service.getRoles.and.returnValue(of(state));
     service.getChatHistory.and.returnValue(of([]));
     socket = {
@@ -40,6 +42,7 @@ describe('MeetingRoomComponent member flow', () => {
     spyOn(component, 'startWebRTC').and.returnValue(media);
     initialization = component.ngOnInit();
     await Promise.resolve();
+    await component.joinMeeting();
   });
 
   afterEach(async () => {
@@ -56,6 +59,140 @@ describe('MeetingRoomComponent member flow', () => {
       roomId: 'room', senderId: 'host', type: 'new-participant', ticket: 'once'
     });
   });
+
+  it('clears recovered admission errors without overwriting camera errors', () => {
+    component.errorMessage = 'Camera đang bị ứng dụng khác sử dụng';
+    (component as any).admissionApi.status = () => throwError({ status: 500 });
+    component.retryAdmissionConnection();
+    expect(component.admissionError).toContain('HTTP 500');
+    expect(component.errorMessage).toContain('Camera');
+    (component as any).admissionApi.status = () => of({ status: 'APPROVED' });
+    component.retryAdmissionConnection();
+    expect(component.admissionError).toBe('');
+    expect(component.errorMessage).toContain('Camera');
+  });
+
+  it('keeps waiting-list failures separate from permission to enter the room', () => {
+    component.roles = state as any;
+    (component as any).admissionApi.pending = () => throwError({ status: 503 });
+    component.retryAdmissionConnection();
+    expect(component.waitingListError).toContain('HTTP 503');
+    expect(component.admissionError).toBe('');
+    expect(component.admitted).toBe(true);
+  });
+
+  it('does not open media or another socket when the server omits the ticket', async () => {
+    component.admitted = false;
+    component.ws = null;
+    (component.startWebRTC as jasmine.Spy).calls.reset();
+    (component as any).admissionApi.ticket = () => of({});
+    const sockets = (window.WebSocket as any).calls.count();
+    await component.connectWebSocket();
+    expect(component.admitted).toBe(false);
+    expect(component.startWebRTC).not.toHaveBeenCalled();
+    expect((window.WebSocket as any).calls.count()).toBe(sockets);
+    expect(component.admissionError).toContain('vé kết nối');
+  });
+
+  it('opens media even when the optional camera permissions query is unsupported', async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 8;
+    const capture: MediaStream = (canvas as any).captureStream();
+    const query = spyOn(navigator.permissions, 'query').and.throwError('Unsupported permission');
+    spyOn(navigator.mediaDevices, 'getUserMedia').and.returnValue(Promise.resolve(capture));
+    await component.preview.setEnabled('video', true);
+    await MeetingRoomComponent.prototype.startWebRTC.call(component);
+    expect(query).not.toHaveBeenCalled();
+    expect(component.localStream.getVideoTracks()[0]).toBe(capture.getVideoTracks()[0]);
+  });
+
+  it('shows the camera-off placeholder with a useful permission error', async () => {
+    spyOn(navigator.mediaDevices, 'getUserMedia').and.returnValue(Promise.reject({ name: 'NotAllowedError' }));
+    await component.preview.setEnabled('video', true);
+    expect(component.videoEnabled).toBe(false);
+    expect(component.micEnabled).toBe(false);
+    expect(component.preview.error).toContain('cấp quyền');
+  });
+
+  it('includes the new raised-hand state in authenticated room status messages', () => {
+    component.toggleHandRaise();
+    const status = JSON.parse(socket.send.calls.mostRecent().args[0]);
+    expect(status.type).toBe('status-update');
+    expect(status.status.handRaised).toBe(true);
+    expect(component.raisedHandUsers).toEqual(['Bạn']);
+  });
+
+  it('waits for the recording decision before leaving the room', async () => {
+    service.leaveMeeting.and.returnValue(of(null));
+    component.recordedBlob = new Blob(['synthetic recording']);
+    await component.disconnect();
+    expect(component.showSaveRecordModal).toBe(true);
+    expect(service.leaveMeeting).not.toHaveBeenCalled();
+    component.confirmDiscardRecording();
+    expect(service.leaveMeeting).toHaveBeenCalledWith('room');
+    expect(component.recordedBlob).toBe(null);
+  });
+
+  it('requests the elected peer to recover instead of creating a competing offer', async () => {
+    const pc: any = { setConfiguration: jasmine.createSpy('configuration'), close: () => {} };
+    const offer = jasmine.createSpy('offer');
+    component.peerConnections.set('alice', pc);
+    (component as any).negotiations.set('alice', { offer, stop: () => {} });
+    await component.recreatePeerConnection('alice');
+    expect(offer).not.toHaveBeenCalled();
+    expect(JSON.parse(socket.send.calls.mostRecent().args[0])).toEqual({
+      roomId: 'room', type: 'request-offer', targetParticipantId: 'alice'
+    });
+  });
+
+  it('only the elected side generates the recovery offer', async () => {
+    const pc: any = { setConfiguration: () => {}, close: () => {} };
+    const offer = jasmine.createSpy('offer').and.returnValue(Promise.resolve());
+    component.peerConnections.set('zoe', pc);
+    (component as any).negotiations.set('zoe', { offer, stop: () => {} });
+    await component.recreatePeerConnection('zoe');
+    expect(offer).toHaveBeenCalledWith(true);
+  });
+
+  it('keeps a disconnected member tile and retries at most three times', fakeAsync(() => {
+    const pc: any = { connectionState: 'connected', iceConnectionState: 'connected', signalingState: 'stable',
+      close: jasmine.createSpy('close') };
+    spyOn(window, 'RTCPeerConnection').and.returnValue(pc);
+    spyOn(component, 'recreatePeerConnection').and.returnValue(Promise.resolve());
+    component.createPeerConnection('member');
+    pc.onconnectionstatechange();
+    pc.connectionState = pc.iceConnectionState = 'disconnected';
+    pc.onconnectionstatechange();
+    pc.oniceconnectionstatechange();
+    tick(7999);
+    expect(component.recreatePeerConnection).not.toHaveBeenCalled();
+    expect(component.peers.some(peer => peer.id === 'member')).toBe(true);
+    tick(1); flushMicrotasks();
+    tick(12000); flushMicrotasks();
+    tick(12000); flushMicrotasks();
+    tick(12000); flushMicrotasks();
+    expect(component.recreatePeerConnection).toHaveBeenCalledTimes(3);
+    expect(pc.close).not.toHaveBeenCalled();
+    expect(component.mediaStates.get('member')).toContain('Thử lại');
+    component.cleanupPeer('member');
+    expect(pc.close).toHaveBeenCalledTimes(1);
+    expect(component.peers.length).toBe(0);
+  }));
+
+  it('cancels recovery when media reconnects without removing the member', fakeAsync(() => {
+    const pc: any = { connectionState: 'connected', iceConnectionState: 'connected', signalingState: 'stable', close: () => {} };
+    spyOn(window, 'RTCPeerConnection').and.returnValue(pc);
+    spyOn(component, 'recreatePeerConnection').and.returnValue(Promise.resolve());
+    component.createPeerConnection('member');
+    pc.onconnectionstatechange();
+    pc.connectionState = 'disconnected'; pc.onconnectionstatechange();
+    tick(1000);
+    pc.connectionState = 'connected'; pc.onconnectionstatechange();
+    tick(30000);
+    expect(component.recreatePeerConnection).not.toHaveBeenCalled();
+    expect(component.mediaStates.has('member')).toBe(false);
+    expect(component.peers.length).toBe(1);
+  }));
 
   it('renders member state while camera permission is still pending', async () => {
     await socket.onmessage({ data: JSON.stringify({
@@ -126,6 +263,7 @@ describe('MeetingRoomComponent member flow', () => {
   });
 
   it('processes moderation while media permission is pending and asks before unmuting', async () => {
+    const toggle = spyOn(component, 'toggleMic').and.callFake(async () => { component.micEnabled = true; });
     await socket.onmessage({ data: JSON.stringify({
       type: 'meeting-command', roomId: 'room', action: 'MUTE', actorName: 'manager'
     }) });
@@ -135,8 +273,19 @@ describe('MeetingRoomComponent member flow', () => {
     }) });
     expect(component.micEnabled).toBe(false);
     expect(component.unmuteRequest).toContain('manager');
+    expect(toggle).not.toHaveBeenCalled();
     component.acceptUnmute();
     expect(component.micEnabled).toBe(true);
+  });
+
+  it('does not enable the camera until the user accepts a manager request', async () => {
+    const toggle = spyOn(component, 'toggleVideo').and.callFake(async () => { component.videoEnabled = true; });
+    await socket.onmessage({ data: JSON.stringify({ type: 'meeting-command', roomId: 'room', action: 'REQUEST_VIDEO', actorName: 'manager' }) });
+    expect(toggle).not.toHaveBeenCalled();
+    expect(component.cameraRequest).toContain('manager');
+    await component.acceptCameraRequest();
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(component.cameraRequest).toBe('');
   });
 
   it('cancels a pending screen capture when the host stops sharing', async () => {

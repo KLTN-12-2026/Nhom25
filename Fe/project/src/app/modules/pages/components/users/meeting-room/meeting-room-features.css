@@ -1,0 +1,363 @@
+/* === GIƠ TAY & THẢ BIỂU CẢM (ZOOM STYLE) === */
+.raised-hand-banner {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1050;
+  background: rgba(255, 248, 225, 0.96);
+  border: 1.5px solid #f59e0b;
+  color: #92400e;
+  padding: 8px 16px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+
+.hand-wave {
+  font-size: 18px;
+  animation: waveHand 1.2s infinite ease-in-out;
+  display: inline-block;
+}
+
+.lower-hand-btn {
+  background: #f59e0b;
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lower-hand-btn:hover {
+  background: #d97706;
+}
+
+/* Viền vàng + huy hiệu bàn tay trên khung hình người giơ tay */
+.video-container.hand-raised-frame {
+  border: 3px solid #f59e0b !important;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.45);
+}
+
+.hand-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 15;
+  background: #f59e0b;
+  color: #fff;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+  animation: waveHand 1.2s infinite ease-in-out;
+}
+
+/* Nút giơ tay sáng vàng khi kích hoạt */
+.control-btn.hand-active {
+  background-color: #f59e0b !important;
+  color: #ffffff !important;
+}
+
+/* Popup chọn biểu cảm */
+.reaction-wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.reaction-picker {
+  position: absolute;
+  bottom: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1f2937;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 999px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+  z-index: 1200;
+  animation: popUpPicker 0.16s ease-out;
+}
+
+.emoji-option {
+  background: transparent;
+  border: none;
+  font-size: 24px;
+  line-height: 1;
+  padding: 6px;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.emoji-option:hover {
+  transform: scale(1.3);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* Lớp hiệu ứng biểu cảm bay lên màn hình */
+.floating-reactions-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1150;
+  overflow: hidden;
+}
+
+.floating-reaction-item {
+  position: absolute;
+  bottom: 95px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: floatUpReaction 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.reaction-emoji {
+  font-size: 38px;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.3));
+}
+
+.reaction-sender {
+  margin-top: 4px;
+  background: rgba(17, 24, 39, 0.82);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+@keyframes floatUpReaction {
+  0% {
+    opacity: 0;
+    transform: translateY(15px) scale(0.6);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-20px) scale(1.1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-340px) scale(1);
+  }
+}
+
+@keyframes waveHand {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-18deg); }
+  75% { transform: rotate(18deg); }
+}
+
+@keyframes popUpPicker {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+/* === THÔNG BÁO GHI HÌNH ĐẦU BUỔI & MODAL LƯU CUỐI BUỔI === */
+.record-prompt-banner {
+  position: fixed;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1120;
+  background: #ffffff;
+  border: 1.5px solid #e11d48;
+  border-radius: 14px;
+  padding: 12px 18px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
+  animation: popDownBanner 0.22s ease-out;
+}
+
+.record-prompt-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #1f2937;
+  font-size: 14px;
+}
+
+.record-prompt-text i {
+  font-size: 18px;
+  color: #e11d48;
+}
+
+.record-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-accept-record {
+  background: #e11d48;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.btn-accept-record:hover {
+  background: #be123c;
+}
+
+.btn-decline-record {
+  background: #f3f4f6;
+  color: #4b5563;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-decline-record:hover {
+  background: #e5e7eb;
+}
+
+/* Modal xác nhận lưu/xóa video khi kết thúc */
+.record-save-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(17, 24, 39, 0.65);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.record-save-modal {
+  background: #ffffff;
+  border-radius: 18px;
+  max-width: 440px;
+  width: 100%;
+  padding: 26px 24px;
+  text-align: center;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.3);
+  animation: popDownBanner 0.2s ease-out;
+}
+
+.modal-icon-circle {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #ffe4e6;
+  color: #e11d48;
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 14px;
+}
+
+.record-save-modal h3 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.record-save-modal p {
+  margin: 0 0 22px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #4b5563;
+}
+
+.record-save-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.btn-discard-video {
+  flex: 1;
+  background: #f3f4f6;
+  color: #374151;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn-discard-video:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-color: #fca5a5;
+}
+
+.btn-save-video {
+  flex: 1;
+  background: #e11d48;
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn-save-video:hover {
+  background: #be123c;
+}
+
+@keyframes popDownBanner {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.record-save-modal {
+  animation: none;
+}

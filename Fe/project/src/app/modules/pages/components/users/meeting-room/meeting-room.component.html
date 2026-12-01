@@ -1,4 +1,55 @@
-<div class="meet-container">
+<section *ngIf="!admitted" class="waiting-lobby" aria-labelledby="waiting-title">
+  <div class="waiting-card prejoin-card">
+    <div class="prejoin-eyebrow"><i class="fas fa-shield-alt" aria-hidden="true"></i> DTU MEET · Trước khi tham gia</div>
+    <h1 id="waiting-title">Phòng chờ cuộc họp</h1>
+    <div class="prejoin-layout">
+      <div class="prejoin-devices">
+        <div class="preview-surface">
+          <video #lobbyVideo autoplay playsinline muted [srcObject]="preview.stream" [class.preview-off]="!preview.videoOn" aria-label="Camera xem trước chỉ trên máy bạn"></video>
+          <div *ngIf="!preview.videoOn" class="preview-placeholder"><span>{{ avatarInitial(participantId) }}</span><small>Camera đang tắt</small></div>
+          <span class="preview-name">{{ participantId }} · Chỉ bạn thấy</span>
+        </div>
+        <div class="preview-controls">
+          <button type="button" class="preview-toggle" [class.device-off]="!preview.videoOn" [disabled]="previewDisabled"
+            (click)="toggleLobbyCamera()" [attr.aria-pressed]="preview.videoOn" [attr.aria-label]="preview.videoOn ? 'Tắt camera xem trước' : 'Bật camera xem trước'">
+            <i class="fas" [ngClass]="preview.videoOn ? 'fa-video' : 'fa-video-slash'" aria-hidden="true"></i> {{ preview.videoOn ? 'Tắt camera' : 'Bật camera' }}
+          </button>
+          <button type="button" class="preview-toggle" [class.device-off]="!preview.audioOn" [disabled]="previewDisabled"
+            (click)="toggleLobbyMic()" [attr.aria-pressed]="preview.audioOn" [attr.aria-label]="preview.audioOn ? 'Tắt micro thử' : 'Bật micro thử'">
+            <i class="fas" [ngClass]="preview.audioOn ? 'fa-microphone' : 'fa-microphone-slash'" aria-hidden="true"></i> {{ preview.audioOn ? 'Tắt micro' : 'Bật micro' }}
+          </button>
+        </div>
+        <div class="preview-meter" role="meter" aria-label="Mức âm micro thử" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="preview.level"><span [style.width.%]="preview.level"></span></div>
+        <small class="meter-label">{{ preview.audioOn ? preview.meterAvailable ? 'Nói thử để kiểm tra mức âm. Âm thanh chưa gửi vào phòng.' : 'Micro đã bật. Trình duyệt chưa đo được mức âm.' : 'Micro đang tắt. Bật để kiểm tra trước khi tham gia.' }}</small>
+        <button type="button" class="device-settings-toggle" (click)="showDeviceSettings = !showDeviceSettings; preview.refreshDevices()" [attr.aria-expanded]="showDeviceSettings">Chọn camera và micro <i class="fas fa-chevron-down" aria-hidden="true"></i></button>
+        <div *ngIf="showDeviceSettings" class="preview-device-settings">
+          <label>Camera<select [value]="preview.cameraId" [disabled]="preview.busy" (change)="preview.selectDevice('video', $event.target.value)"><option value="">Mặc định</option><option *ngFor="let device of preview.cameras; index as i" [value]="device.deviceId">{{ device.label || 'Camera ' + (i + 1) }}</option></select></label>
+          <label>Micro<select [value]="preview.microphoneId" [disabled]="preview.busy" (change)="preview.selectDevice('audio', $event.target.value)"><option value="">Mặc định</option><option *ngFor="let device of preview.microphones; index as i" [value]="device.deviceId">{{ device.label || 'Micro ' + (i + 1) }}</option></select></label>
+        </div>
+        <p *ngIf="preview.busy" role="status">Đang chờ trình duyệt cấp quyền thiết bị…</p>
+        <p *ngIf="preview.error" class="ai-error" role="alert">{{ preview.error }} Bạn vẫn có thể tham gia khi tắt thiết bị.</p>
+      </div>
+      <div class="prejoin-admission">
+        <p>Mã phòng <strong>{{ roomId }}</strong></p>
+        <p class="prejoin-status" role="status">{{ admissionLabel }}</p>
+        <p class="prejoin-privacy"><i class="fas fa-lock" aria-hidden="true"></i> Camera và micro thử chỉ hoạt động trên máy bạn, chưa truyền cho người khác. Lựa chọn thiết bị được giữ khi vào phòng.</p>
+        <p *ngIf="admission?.locked">Phòng đang khóa và không nhận yêu cầu mới.</p>
+    <form *ngIf="admission && admission.status !== 'PENDING' && admission.status !== 'APPROVED'"
+      (ngSubmit)="requestAdmission()">
+      <label *ngIf="admission.passcodeRequired" for="room-passcode">Mật mã phòng</label>
+      <input *ngIf="admission.passcodeRequired" id="room-passcode" name="roomPasscode" type="password"
+        autocomplete="off" maxlength="64" [(ngModel)]="roomPasscode" [disabled]="admissionBusy">
+      <button type="submit" [disabled]="admissionBusy || admission.locked">Gửi yêu cầu tham gia</button>
+    </form>
+        <button *ngIf="admission?.status === 'APPROVED'" type="button" class="join-approved" (click)="joinMeeting()" [disabled]="isJoiningRoom || preview.busy">{{ isJoiningRoom ? 'Đang kết nối…' : 'Vào cuộc họp' }}</button>
+    <p *ngIf="admissionError" class="ai-error" role="alert">{{ admissionError }}</p>
+    <button *ngIf="admissionError" type="button" (click)="retryAdmissionConnection()">Thử kết nối lại</button>
+    <button type="button" (click)="cancelAdmission()" [disabled]="admissionBusy">Hủy và về trang chính</button>
+      </div>
+    </div>
+  </div>
+</section>
+<div class="meet-container" *ngIf="admitted">
   <!-- Header -->
   <div class="meet-header">
     <div class="logo">
@@ -22,8 +73,49 @@
   <!-- Error Message -->
   <div *ngIf="errorMessage" class="error-banner">
     {{ errorMessage }}
+    <button type="button" (click)="reloadMeeting()">Tải lại phòng</button>
   </div>
 
+  <div *ngIf="admissionError" class="connection-notice" role="status">
+    <i class="fas fa-exclamation-circle" aria-hidden="true"></i><span>{{ admissionError }}</span>
+    <button type="button" (click)="retryAdmissionConnection()">Thử kết nối lại</button>
+  </div>
+  <!-- Main Content -->
+  <section *ngIf="showSecurity && canReviewWaiting" class="meeting-security" aria-label="Phòng chờ và bảo mật">
+    <div class="security-heading"><strong>Phòng chờ · {{ waitingPeople.length }} người</strong>
+      <button type="button" (click)="showSecurity = false" aria-label="Đóng phòng chờ">×</button></div>
+    <p *ngIf="waitingListError" class="ai-error" role="status">{{ waitingListError }}</p>
+    <p *ngIf="!waitingListError && !waitingPeople.length">Chưa có người chờ.</p>
+    <div class="waiting-person" *ngFor="let person of waitingPeople">
+      <span>{{ person.displayName }}<small>{{ person.requestedAt | date:'HH:mm:ss' }}</small></span>
+      <button type="button" [disabled]="securityBusy" (click)="reviewWaiting(person, true)">Duyệt</button>
+      <button type="button" [disabled]="securityBusy" (click)="reviewWaiting(person, false)">Từ chối</button>
+    </div>
+    <fieldset *ngIf="roleLabel(participantId) === 'Host' && admission" [disabled]="securityBusy">
+      <legend>Bảo mật cuộc họp</legend>
+      <label><input type="checkbox" [checked]="admission.waitingRoomEnabled"
+        (change)="updateSecurity($event.target.checked, admission.locked)"> Bật phòng chờ</label>
+      <label><input type="checkbox" [checked]="admission.locked"
+        (change)="updateSecurity(admission.waitingRoomEnabled, $event.target.checked)"> Khóa phòng (chặn yêu cầu mới)</label>
+      <p>Yêu cầu đang chờ vẫn có thể được duyệt. Tắt phòng chờ không tự duyệt yêu cầu cũ.</p>
+      <label for="new-room-passcode">Mật mã mới (6–64 ký tự)</label>
+      <input id="new-room-passcode" type="password" autocomplete="new-password" maxlength="64" [(ngModel)]="newPasscode">
+      <button type="button" [disabled]="newPasscode.length < 6"
+        (click)="updateSecurity(admission.waitingRoomEnabled, admission.locked, newPasscode)">Đặt mật mã</button>
+      <button type="button" *ngIf="admission.passcodeRequired"
+        (click)="updateSecurity(admission.waitingRoomEnabled, admission.locked, '')">Gỡ mật mã</button>
+    </fieldset>
+    <p *ngIf="admissionError" class="ai-error" role="alert">{{ admissionError }}</p>
+  </section>
+  <div class="unmute-request" *ngIf="unmuteRequest" role="status">
+    <span>{{ unmuteRequest }}</span>
+    <button type="button" (click)="acceptUnmute()">Bật micro</button>
+    <button type="button" (click)="unmuteRequest = ''">Bỏ qua</button>
+  </div>
+  <div class="unmute-request" *ngIf="cameraRequest" role="status">
+    <span>{{ cameraRequest }}</span><button type="button" [disabled]="preview.busy" (click)="acceptCameraRequest()">Bật camera</button>
+    <button type="button" (click)="cameraRequest = ''">Bỏ qua</button>
+  </div>
   <!-- Banner thông báo hỏi ghi hình ngay khi vào phòng -->
   <div class="record-prompt-banner" *ngIf="showRecordStartPrompt" role="dialog" aria-label="Xác nhận ghi hình cuộc họp">
     <div class="record-prompt-text">
@@ -66,13 +158,6 @@
     <button *ngIf="isHandRaised" type="button" class="lower-hand-btn" (click)="toggleHandRaise()">Hạ tay</button>
   </div>
 
-  <!-- Main Content -->
-  <div class="unmute-request" *ngIf="unmuteRequest" role="status">
-    <span>{{ unmuteRequest }}</span>
-    <button type="button" (click)="acceptUnmute()">Bật micro</button>
-    <button type="button" (click)="unmuteRequest = ''">Bỏ qua</button>
-  </div>
-
   <!-- Hiệu ứng biểu cảm bay lên màn hình -->
   <div class="floating-reactions-layer" aria-hidden="true">
     <div class="floating-reaction-item"
@@ -84,47 +169,152 @@
   </div>
 
   <div class="main-content">
+    <ng-template #cameraAvatar let-name>
+      <span class="camera-avatar" [style.background-color]="avatarColor(name)"
+        role="img" [attr.aria-label]="participantDisplayName(name) + ' đã tắt camera'">
+        {{ avatarInitial(name) }}
+        <img *ngIf="googleAvatarUrl(name) as url" #avatarImage [src]="url" alt="" hidden
+          referrerpolicy="no-referrer" (load)="avatarImage.hidden = false" (error)="avatarImage.hidden = true">
+      </span>
+    </ng-template>
     <!-- Video Grid -->
-    <div class="video-grid">
+    <section #meetingStage class="meeting-stage" aria-label="Video cuộc họp">
+      <div class="gallery-heading">
+        <span>{{ peers.length + 1 }} người <span class="gallery-hint">· {{ focusedTileId ? 'Đang phóng lớn' : 'Chọn video để phóng lớn' }}</span></span>
+        <span *ngIf="!focusedTileId && !isMobileLayout" class="gallery-capacity">Tối đa {{ galleryPageSize }} ô / trang</span>
+        <button *ngIf="focusedTileId" type="button" class="gallery-back" (click)="returnToGallery()">
+          <i class="fas fa-th-large" aria-hidden="true"></i> Về lưới
+        </button>
+      </div>
+    <div class="video-grid adaptive-gallery" [class.focus-view]="focusedTileId" [class.gallery-odd]="centerLastTile"
+        [style.--gallery-columns]="galleryColumns" [style.--gallery-rows]="galleryRows"
+        (touchstart)="galleryTouchStart($event)" (touchend)="galleryTouchEnd($event)">
       <!-- Local Video (Camera) -->
-      <div class="video-container" [ngClass]="{'hand-raised-frame': isHandRaised}">
+      <div class="video-container" [class.hand-raised-frame]="isHandRaised" [class.tile-hidden]="!tileVisible('self')"
+        [class.gallery-last]="isLastGalleryTile('self')">
+        <button type="button" class="tile-focus-trigger" (click)="focusVideo('self')" aria-label="Phóng lớn hoặc thu nhỏ camera của bạn"
+          [attr.aria-pressed]="focusedTileId === 'self'"><i class="fas fa-expand" aria-hidden="true"></i></button>
         <video autoplay playsinline id="localVideo" muted></video>
-        <div class="hand-badge" *ngIf="isHandRaised" title="Đang giơ tay">
-          <span>✋</span>
-        </div>
-        <div class="video-overlay" *ngIf="!videoEnabled || !micEnabled">
-          <i class="fas fa-video-slash" *ngIf="!videoEnabled"></i>
-          <i class="fas fa-microphone-slash" *ngIf="!micEnabled"></i>
+        <div class="hand-badge" *ngIf="isHandRaised" title="Đang giơ tay">✋</div>
+        <div class="video-overlay" *ngIf="!videoEnabled || !micEnabled" [class.camera-off]="!videoEnabled">
+          <ng-container *ngIf="!videoEnabled"
+            [ngTemplateOutlet]="cameraAvatar" [ngTemplateOutletContext]="{ $implicit: participantId }"></ng-container>
+          <i class="fas fa-microphone-slash" *ngIf="!micEnabled" aria-label="Đã tắt micro"></i>
         </div>
         <div class="video-label">Bạn (Camera) <strong>{{ roleLabel(participantId) }}</strong></div>
       </div>
-
       <!-- Local Screen (if sharing) -->
-      <div class="video-container" *ngIf="isScreenSharing">
+      <div class="video-container screen-tile" *ngIf="isScreenSharing" [class.tile-hidden]="!tileVisible('screen')"
+        [class.gallery-last]="isLastGalleryTile('screen')">
+        <button type="button" class="tile-focus-trigger" (click)="focusVideo('screen')" aria-label="Phóng lớn hoặc thu nhỏ màn hình chia sẻ"
+          [attr.aria-pressed]="focusedTileId === 'screen'"><i class="fas fa-expand" aria-hidden="true"></i></button>
         <video autoplay playsinline id="localScreen"></video>
         <div class="video-label">Bạn (Màn hình)</div>
       </div>
-
       <!-- Peer Videos -->
-      <div class="video-container" *ngFor="let peer of peers; trackBy: trackByPeerId"
-           [ngClass]="{'hand-raised-frame': peer.handRaised}">
+      <div class="video-container" *ngFor="let peer of peers; trackBy: trackByPeerId" [class.hand-raised-frame]="peer.handRaised"
+        [class.tile-hidden]="!tileVisible('peer:' + peer.id)" [class.gallery-last]="isLastGalleryTile('peer:' + peer.id)">
+        <button type="button" class="tile-focus-trigger" (click)="focusVideo('peer:' + peer.id)"
+          [attr.aria-label]="'Phóng lớn hoặc thu nhỏ video của ' + participantDisplayName(peer.id)"
+          [attr.aria-pressed]="focusedTileId === 'peer:' + peer.id"><i class="fas fa-expand" aria-hidden="true"></i></button>
         <video autoplay playsinline [id]="'peerVideo-' + peer.id"></video>
-        <div class="hand-badge" *ngIf="peer.handRaised" title="Đang giơ tay">
-          <span>✋</span>
+        <div class="hand-badge" *ngIf="peer.handRaised" title="Đang giơ tay">✋</div>
+        <div *ngIf="mediaStates.get(peer.id)" class="media-status" role="status">
+          {{ mediaStates.get(peer.id) }}
+          <button type="button" (click)="retryPeer(peer.id)" aria-label="Thử kết nối lại video">Thử lại</button>
         </div>
-        <div class="video-overlay" *ngIf="!peer.videoEnabled || !peer.micEnabled">
-          <i class="fas fa-video-slash" *ngIf="!peer.videoEnabled"></i>
-          <i class="fas fa-microphone-slash" *ngIf="!peer.micEnabled"></i>
+        <div class="video-overlay" *ngIf="!peer.videoEnabled || !peer.micEnabled" [class.camera-off]="!peer.videoEnabled">
+          <ng-container *ngIf="!peer.videoEnabled"
+            [ngTemplateOutlet]="cameraAvatar" [ngTemplateOutletContext]="{ $implicit: peer.id }"></ng-container>
+          <i class="fas fa-microphone-slash" *ngIf="!peer.micEnabled" aria-label="Đã tắt micro"></i>
         </div>
         <div class="video-label">{{ peer.id }} <strong>{{ roleLabel(peer.id) }}</strong></div>
       </div>
     </div>
+      <div *ngIf="galleryPageCount > 1 && !focusedTileId" class="gallery-pagination" aria-label="Trang video">
+        <button type="button" [disabled]="galleryPage === 0" (click)="changeGalleryPage(-1)" aria-label="Trang video trước">‹</button>
+        <span role="status" aria-live="polite">Trang {{ galleryPage + 1 }} / {{ galleryPageCount }}</span>
+        <button type="button" [disabled]="galleryPage + 1 >= galleryPageCount" (click)="changeGalleryPage(1)" aria-label="Trang video sau">›</button>
+      </div>
+    </section>
 
-    <app-meeting-participants *ngIf="isParticipantsOpen" [state]="roles" [myName]="participantId"
-      [busy]="roleBusy" [loading]="rolesLoading" [error]="rolesError"
-      (retry)="refreshRoles()" (command)="changeMeetingRole($event)"></app-meeting-participants>
+    <section class="chat-panel ai-panel" [class.open]="isAiOpen" [attr.aria-hidden]="!isAiOpen">
+      <div class="chat-header">
+        <strong>Trợ lý AI · DTU MEET</strong>
+        <button class="toggle-chat-btn" (click)="toggleAi()" aria-label="Đóng trợ lý AI">×</button>
+      </div>
+      <p class="ai-notice">Chat riêng · Trợ lý dùng ghi chú cá nhân đã lưu trong phòng này và các cuộc họp trước để trả lời qua Gemini.</p>
+      <div class="chat-messages" #aiMessagesContainer role="log" aria-live="polite">
+        <p *ngIf="!aiMessages.length">Bạn có thể hỏi: “Làm sao chia sẻ màn hình?” hoặc “Tóm tắt AI hoạt động thế nào?”</p>
+        <div *ngFor="let message of aiMessages" class="chat-message" [class.mine]="message.role === 'user'">
+          <div class="message-sender"><b>{{ message.role === 'user' ? 'Bạn' : 'Trợ lý AI' }}</b></div>
+          <div class="message-content ai-answer">{{ message.text }}</div>
+        </div>
+        <p *ngIf="aiLoading" role="status">AI đang trả lời… Vui lòng chờ, yêu cầu sẽ tự dừng nếu quá thời gian.</p>
+        <p *ngIf="aiJoining" role="status">Đang kết nối trợ lý AI…</p>
+        <p *ngIf="aiError" class="ai-error" role="alert">{{ aiError }}</p>
+        <button *ngIf="!aiReady && !aiJoining" type="button" (click)="prepareAiChat()">Thử kết nối lại</button>
+      </div>
+      <form class="chat-input" (ngSubmit)="sendAiQuestion()">
+        <input name="aiQuestion" [(ngModel)]="aiInput" maxlength="2000" aria-label="Câu hỏi cho AI"
+          placeholder="Hỏi về DTU MEET hoặc ghi chú…" [disabled]="aiLoading">
+        <button type="submit" aria-label="Gửi câu hỏi cho AI" [disabled]="aiLoading || !aiReady || !aiInput.trim()">
+          <i class="fas fa-paper-plane"></i>
+        </button>
+      </form>
+    </section>
 
-    <!-- Chat Panel -->
+    <!-- Note Panel -->
+    <section *ngIf="isNoteOpen" #notePanel class="meeting-note-panel" aria-label="Ghi chú cá nhân"
+      [class.meeting-note-positioned]="notePosition"
+      [style.left.px]="notePosition?.x" [style.top.px]="notePosition?.y"
+      (window:resize)="keepNoteInView(notePanel)">
+      <div class="chat-header">
+        <strong class="meeting-note-handle" tabindex="0"
+          aria-label="Di chuyển ghi chú cá nhân. Dùng các phím mũi tên."
+          (pointerdown)="startNoteDrag($event, notePanel)"
+          (pointermove)="moveNoteDrag($event, notePanel)"
+          (lostpointercapture)="endNoteDrag($event)"
+          (keydown)="moveNoteWithKeyboard($event, notePanel)">
+          Ghi chú cá nhân
+        </strong>
+        <button type="button" class="toggle-chat-btn" (click)="toggleNote()" aria-label="Đóng ghi chú">×</button>
+      </div>
+      <div *ngIf="noteLoaded && noteEntries.length" class="meeting-note-actions mb-2">
+        <label for="meeting-note-entry">Ghi chú đã lưu</label>
+        <select id="meeting-note-entry" class="form-select" [ngModel]="selectedNoteId"
+          (ngModelChange)="selectNote($event)" [disabled]="noteBusy || noteContent !== savedNote">
+          <option [ngValue]="null" disabled>Ghi chú mới</option>
+          <option *ngFor="let note of noteEntries; index as i" [ngValue]="note.id">
+            {{ i + 1 }}. {{ note.content.trim() | slice:0:55 }}
+          </option>
+        </select>
+        <button type="button" class="btn btn-outline-danger" (click)="selectNote(null)"
+          [disabled]="noteBusy || selectedNoteId === null || noteContent !== savedNote">+ Ghi chú mới</button>
+      </div>
+      <label for="meeting-note">Nội dung ghi chú</label>
+      <textarea id="meeting-note" [(ngModel)]="noteContent" rows="7" maxlength="10000"
+        [disabled]="!noteLoaded || noteBusy"></textarea>
+      <div class="meeting-note-actions">
+        <button type="button" class="btn btn-danger" (click)="saveNote()"
+          [disabled]="!noteLoaded || noteBusy || noteContent === savedNote || (selectedNoteId === null && !noteContent.trim())">
+          Lưu ghi chú
+        </button>
+        <button *ngIf="noteContent !== savedNote" type="button" class="btn btn-outline-secondary"
+          (click)="selectNote(selectedNoteId)" [disabled]="noteBusy">Hủy thay đổi</button>
+        <button type="button" class="btn btn-danger" (click)="showDownloadFormats = !showDownloadFormats"
+          [attr.aria-expanded]="showDownloadFormats"
+          [disabled]="!noteLoaded || noteBusy || downloadingMeetingText || noteContent !== savedNote">
+          {{ downloadingMeetingText ? 'Đang tải…' : 'Tải mọi ghi chú và chat' }}
+        </button>
+      </div>
+      <div *ngIf="showDownloadFormats && noteContent === savedNote && !noteBusy" class="mt-2">
+        <button type="button" (click)="downloadMeetingText('docx')">Word (.docx)</button>
+        <button type="button" (click)="downloadMeetingText('txt')">Notepad (.txt)</button>
+      </div>
+      <p *ngIf="noteLoaded && noteContent !== savedNote">Lưu thay đổi trước khi tải tệp.</p>
+      <p role="status">{{ noteStatus }}</p>
+    </section>
     <div class="chat-panel" [ngClass]="{'open': isChatOpen}">
       <div class="chat-header">
         <span>Chat</span>
@@ -142,7 +332,7 @@
         </div>
       </div>
       <div class="chat-input">
-        <input type="text" [(ngModel)]="chatInput" placeholder="Nhập tin nhắn..." (keyup.enter)="sendChatMessage()">
+        <input type="text" maxlength="255" [(ngModel)]="chatInput" placeholder="Nhập tin nhắn..." (keyup.enter)="sendChatMessage()">
         <button (click)="sendChatMessage()" [disabled]="!chatInput.trim()">
           <i class="fas fa-paper-plane"></i>
         </button>
@@ -151,60 +341,110 @@
   </div>
 
   <!-- Control Bar -->
-  <div class="control-bar">
-    <button type="button" class="control-btn" (click)="toggleParticipants()"
-      title="Người tham gia" [attr.aria-expanded]="isParticipantsOpen">
-      <i class="fas fa-users"></i>
-      <span>{{ roles ? roles.participants.length : '' }}</span>
-    </button>
-    <button class="control-btn" [ngClass]="{'active': !micEnabled}" (click)="toggleMic()"
-      title="{{ micEnabled ? 'Tắt mic' : 'Bật mic' }}">
-      <i class="fas" [ngClass]="micEnabled ? 'fa-microphone' : 'fa-microphone-slash'"></i>
-    </button>
-    <button class="control-btn" [ngClass]="{'active': !videoEnabled}" (click)="toggleVideo()"
-      title="{{ videoEnabled ? 'Tắt video' : 'Bật video' }}">
-      <i class="fas" [ngClass]="videoEnabled ? 'fa-video' : 'fa-video-slash'"></i>
-    </button>
-    <button class="control-btn" [ngClass]="{'active': isScreenSharing}" (click)="toggleScreenShare()"
-      title="{{ isScreenSharing ? 'Dừng chia sẻ màn hình' : 'Chia sẻ màn hình' }}">
-      <i class="fas fa-desktop"></i>
-    </button>
-
-    <!-- Nút Giơ tay -->
-    <button type="button" class="control-btn hand-btn" [ngClass]="{'hand-active': isHandRaised}"
-      (click)="toggleHandRaise()" title="{{ isHandRaised ? 'Hạ tay' : 'Giơ tay phát biểu' }}">
-      <i class="fas fa-hand-paper"></i>
-    </button>
-
-    <!-- Nút Thả biểu cảm (Di chuột vào tự mở popup chọn emoji) -->
-    <div class="reaction-wrapper"
-         (mouseenter)="onReactionMouseEnter()"
-         (mouseleave)="onReactionMouseLeave()">
-      <div class="reaction-picker" *ngIf="isReactionPickerOpen">
-        <button type="button" class="emoji-option" *ngFor="let emoji of availableReactions"
-          (click)="sendReaction(emoji)">
-          {{ emoji }}
-        </button>
-      </div>
-      <button type="button" class="control-btn" [ngClass]="{'reaction-open': isReactionPickerOpen}"
-        title="Di chuột để gửi biểu cảm">
-        <i class="far fa-smile"></i>
-      </button>
+  <div class="control-bar" role="group" aria-label="Điều khiển cuộc họp">
+<div class="control-item">
+      <button #participantsButton type="button" class="control-btn participants-trigger" [class.active]="isParticipantsOpen"
+        (click)="toggleParticipants()" (keydown.escape)="isParticipantsOpen = false"
+        aria-label="Người tham gia" [attr.aria-expanded]="isParticipantsOpen"
+        [attr.aria-controls]="isParticipantsOpen ? 'meeting-participants-popover' : null">
+        <i class="fas fa-users" aria-hidden="true"></i><span class="control-count">{{ roles ? roles.participants.length : 0 }}</span>
+      </button><span>Thành viên</span>
     </div>
+<div class="control-item">
+      <button type="button" class="control-btn" [class.active]="!micEnabled" (click)="toggleMic()" [disabled]="preview.busy"
+        [attr.aria-pressed]="micEnabled" [attr.aria-label]="micEnabled ? 'Tắt micro' : 'Bật micro'">
+        <i class="fas" [ngClass]="micEnabled ? 'fa-microphone' : 'fa-microphone-slash'" aria-hidden="true"></i>
+      </button><span>{{ micEnabled ? 'Tắt micro' : 'Bật micro' }}</span>
+    </div>
+<div class="control-item">
+      <button type="button" class="control-btn" [class.active]="!videoEnabled" (click)="toggleVideo()" [disabled]="preview.busy"
+        [attr.aria-pressed]="videoEnabled" [attr.aria-label]="videoEnabled ? 'Tắt camera' : 'Bật camera'">
+        <i class="fas" [ngClass]="videoEnabled ? 'fa-video' : 'fa-video-slash'" aria-hidden="true"></i>
+      </button><span>{{ videoEnabled ? 'Tắt camera' : 'Bật camera' }}</span>
+    </div>
+    <div id="meeting-more-panel" class="secondary-controls" [class.open]="isMoreOpen"
+      [attr.aria-hidden]="isMobileLayout && !isMoreOpen" (click)="closeMoreAfterAction($event)">
+<div class="control-item" *ngIf="canReviewWaiting">
+      <button type="button" class="control-btn" [class.active]="showSecurity" (click)="showSecurity = !showSecurity"
+        aria-label="Phòng chờ và bảo mật" [attr.aria-expanded]="showSecurity">
+        <i class="fas fa-user-clock" aria-hidden="true"></i><span class="control-count">{{ waitingPeople.length }}</span>
+      </button><span>Phòng chờ</span>
+    </div>
+<div class="control-item">
+      <button type="button" class="control-btn" [class.active]="isScreenSharing" (click)="toggleScreenShare()"
+        [attr.aria-pressed]="isScreenSharing" aria-label="Chia sẻ màn hình">
+        <i class="fas fa-desktop" aria-hidden="true"></i>
+      </button><span>{{ isScreenSharing ? 'Dừng chia sẻ' : 'Chia sẻ' }}</span>
+    </div>
+<div class="control-item">
+      <button type="button" class="control-btn hand-btn" [class.hand-active]="isHandRaised" (click)="toggleHandRaise()"
+        [attr.aria-pressed]="isHandRaised" [attr.aria-label]="isHandRaised ? 'Hạ tay' : 'Giơ tay phát biểu'">
+        <i class="fas fa-hand-paper" aria-hidden="true"></i>
+      </button><span>{{ isHandRaised ? 'Hạ tay' : 'Giơ tay' }}</span>
+    </div>
+<div class="control-item reaction-wrapper">
 
-    <button class="control-btn" [ngClass]="{'active': isRecording}" (click)="toggleRecording()"
-      [disabled]="recordingBusy" [attr.aria-pressed]="isRecording"
-      [title]="isRecording ? 'Dừng ghi cuộc họp' : 'Chọn cửa sổ hoặc tab cuộc họp để ghi'"
-      [attr.aria-label]="isRecording ? 'Dừng ghi cuộc họp' : 'Ghi cửa sổ cuộc họp'">
-      <i class="fas fa-record-vinyl"></i>
-      <span class="recording-indicator" *ngIf="isRecording"></span>
-    </button>
-    <button class="control-btn" (click)="toggleChat()" title="Mở/đóng chat">
-      <i class="fas fa-comments"></i>
-      <span class="new-message-badge" *ngIf="hasNewMessages"></span>
-    </button>
-    <button class="control-btn disconnect-btn" [disabled]="roleBusy" (click)="disconnect()" title="Rời phòng">
-      <i class="fas fa-sign-out-alt"></i>
-    </button>
+      <button type="button" class="control-btn" [class.active]="isReactionPickerOpen"
+        (click)="toggleReactions()" aria-controls="meeting-reactions" aria-label="Biểu cảm" [attr.aria-expanded]="isReactionPickerOpen">
+        <i class="far fa-smile" aria-hidden="true"></i>
+      </button><span>Biểu cảm</span>
+    </div>
+<div class="control-item">
+      <button type="button" class="control-btn" [class.active]="isRecording" (click)="toggleRecording()"
+        [disabled]="recordingBusy" [attr.aria-pressed]="isRecording" [attr.aria-label]="isRecording ? 'Dừng ghi hình' : 'Ghi cửa sổ cuộc họp'">
+        <i class="fas fa-record-vinyl" aria-hidden="true"></i><span class="recording-indicator" *ngIf="isRecording"></span>
+      </button><span>{{ recordingBusy ? 'Đang xử lý…' : isRecording ? 'Dừng ghi' : 'Ghi hình' }}</span>
+    </div>
+<div class="control-item">
+      <button type="button" class="control-btn" [class.active]="isNoteOpen" (click)="toggleNote()"
+        aria-label="Ghi chú cá nhân" [attr.aria-expanded]="isNoteOpen"><i class="fas fa-sticky-note" aria-hidden="true"></i></button><span>Ghi chú</span>
+    </div>
+<div class="control-item">
+      <button type="button" class="control-btn" [class.active]="isChatOpen" (click)="toggleChat()"
+        aria-label="Trò chuyện" [attr.aria-expanded]="isChatOpen"><i class="fas fa-comments" aria-hidden="true"></i>
+        <span class="new-message-badge" *ngIf="hasNewMessages"></span></button><span>Trò chuyện</span>
+    </div>
+<div class="control-item">
+      <button type="button" class="control-btn" [class.active]="isAiOpen" (click)="toggleAi()"
+        aria-label="Trợ lý AI" [attr.aria-expanded]="isAiOpen"><i class="fas fa-robot" aria-hidden="true"></i></button><span>Trợ lý AI</span>
+    </div>
+    </div>
+<div class="control-item more-control">
+      <button id="meeting-more-toggle" type="button" class="control-btn" [class.active]="isMoreOpen" aria-label="Thêm chức năng"
+        [attr.aria-expanded]="isMoreOpen" aria-controls="meeting-more-panel" (click)="isMoreOpen = !isMoreOpen; isReactionPickerOpen = false">
+        <i class="fas fa-ellipsis-h" aria-hidden="true"></i>
+      </button><span>Thêm</span>
+    </div>
+<div class="control-item leave-control">
+      <button type="button" class="control-btn disconnect-btn" [disabled]="roleBusy" (click)="disconnect()"
+        aria-label="Rời phòng"><i class="fas fa-sign-out-alt" aria-hidden="true"></i></button><span>Rời phòng</span>
+    </div>
+<div id="meeting-reactions" class="reaction-picker reaction-wrapper" *ngIf="isReactionPickerOpen" role="group" aria-label="Chọn biểu cảm">
+        <button type="button" class="emoji-option" *ngFor="let emoji of availableReactions" (click)="sendReaction(emoji)"
+          [attr.aria-label]="'Gửi biểu cảm ' + emoji">{{ emoji }}</button>
+      </div>
+    <section *ngIf="isParticipantsOpen" #participantsPopover
+      id="meeting-participants-popover" class="participants-popover"
+      [class.participants-positioned]="participantsPosition"
+      [style.left.px]="participantsPosition?.x" [style.top.px]="participantsPosition?.y"
+      (window:resize)="fitParticipantsPopover(participantsPopover)"
+      aria-label="Danh sách người tham gia"
+      (keydown.escape)="isParticipantsOpen = false; participantsButton.focus()">
+      <button type="button" class="participants-drag-handle"
+        aria-label="Di chuyển danh sách người tham gia bằng các phím mũi tên"
+        title="Kéo để di chuyển"
+        (pointerdown)="startParticipantsDrag($event, participantsPopover)"
+        (pointermove)="moveParticipantsDrag($event, participantsPopover)"
+        (lostpointercapture)="participantsDragOffset = null"
+        (keydown)="moveParticipantsWithKey($event, participantsPopover)">
+        <i class="fas fa-grip-lines" aria-hidden="true"></i>
+      </button>
+      <button type="button" class="participants-close" aria-label="Đóng danh sách người tham gia"
+        (click)="isParticipantsOpen = false; participantsButton.focus()">×</button>
+      <app-meeting-participants [state]="roles" [myName]="participantId"
+        [busy]="roleBusy" [loading]="rolesLoading" [error]="rolesError"
+        [media]="memberMedia" [deviceBusy]="preview.busy" (toggleSelfMic)="toggleMic()" (toggleSelfVideo)="toggleVideo()" (invite)="copyLink()"
+        (retry)="refreshRoles()" (command)="changeMeetingRole($event)"></app-meeting-participants>
+    </section>
   </div>
 </div>

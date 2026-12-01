@@ -1,14 +1,16 @@
 <section class="participants-panel" aria-label="Người tham gia">
-  <h3>Người tham gia <span *ngIf="state">({{ state.participants.length }})</span></h3>
+  <h3>Thành viên <span *ngIf="state" class="member-total">{{ state.participants.length }}</span></h3>
   <p *ngIf="loading && !state" role="status">Đang tải danh sách…</p>
   <div *ngIf="error" role="alert">
     <p>{{ error }}</p>
     <button type="button" (click)="retry.emit()">Tải lại danh sách</button>
   </div>
   <ng-container *ngIf="state">
-    <p class="help">Host rời phòng sẽ chuyển quyền cho Co-Host. Người tạo phòng được khôi phục Host khi tham gia lại.</p>
-    <ul>
-      <li *ngFor="let member of state.participants">
+    <label class="member-search"><i class="fas fa-search" aria-hidden="true"></i>
+      <input type="search" placeholder="Tìm thành viên…" aria-label="Tìm thành viên" [value]="query" (input)="query = $event.target.value">
+    </label>
+    <ul aria-label="Danh sách thành viên">
+      <li *ngFor="let member of visibleMembers">
         <div class="member-static">
           <span class="member-identity">
             <span class="member-avatar" [style.background-color]="avatarColor(member.userName)" aria-hidden="true">
@@ -17,10 +19,25 @@
                 referrerpolicy="no-referrer" (load)="avatarImage.hidden = false" (error)="avatarImage.hidden = true">
             </span>
             <span class="member-info">
-              <span class="member-name">{{ member.displayName || member.userName }} <span *ngIf="member.userName === myName">(Bạn)</span></span>
+              <span class="member-name" [title]="member.displayName || member.userName">{{ member.displayName || member.userName }} <span *ngIf="member.userName === myName">(Bạn)</span></span>
               <span class="role-label" [class.host]="member.role === 'HOST'" [class.co-host]="member.role === 'CO_HOST'">{{ roleName(member.role) }}</span>
             </span>
           </span>
+          <span class="hand-marker" *ngIf="device(member).handRaised" title="Đang giơ tay" aria-label="Đang giơ tay">✋</span>
+          <div class="member-devices">
+            <button type="button" class="device-button" [class.device-off]="device(member).micEnabled === false"
+              [class.device-unknown]="device(member).micEnabled === undefined"
+              [disabled]="member.userName === myName ? deviceBusy : busy || !canManage(member)"
+              [title]="device(member).micEnabled === undefined ? 'Chưa nhận được trạng thái micro' : device(member).micEnabled ? 'Micro đang bật' : 'Micro đang tắt'"
+              [attr.aria-label]="member.userName === myName ? 'Bật hoặc tắt micro của bạn' : device(member).micEnabled ? 'Tắt micro của ' + member.displayName : 'Yêu cầu bật micro của ' + member.displayName"
+              (click)="micAction(member)"><i class="fas" [ngClass]="device(member).micEnabled === false ? 'fa-microphone-slash' : 'fa-microphone'" aria-hidden="true"></i><span *ngIf="device(member).micEnabled === undefined" class="unknown-mark" aria-hidden="true">?</span></button>
+            <button type="button" class="device-button" [class.device-off]="device(member).videoEnabled === false"
+              [class.device-unknown]="device(member).videoEnabled === undefined"
+              [disabled]="member.userName === myName ? deviceBusy : busy || !canManage(member)"
+              [title]="device(member).videoEnabled === undefined ? 'Chưa nhận được trạng thái camera' : device(member).videoEnabled ? 'Camera đang bật' : 'Camera đang tắt'"
+              [attr.aria-label]="member.userName === myName ? 'Bật hoặc tắt camera của bạn' : 'Yêu cầu bật camera của ' + member.displayName"
+              (click)="cameraAction(member)"><i class="fas" [ngClass]="device(member).videoEnabled === false ? 'fa-video-slash' : 'fa-video'" aria-hidden="true"></i><span *ngIf="device(member).videoEnabled === undefined" class="unknown-mark" aria-hidden="true">?</span></button>
+          </div>
           <button type="button" class="member-toggle" *ngIf="canManage(member)" [disabled]="busy"
             [attr.aria-expanded]="openMenuId === member.userId" [attr.aria-controls]="'member-actions-' + member.userId"
             [attr.aria-label]="'Thao tác với ' + member.displayName" (click)="toggleMenu(member)">
@@ -34,12 +51,18 @@
           <button type="button" *ngIf="isHost && member.role === 'CO_HOST'" [disabled]="busy" (click)="ask('REVOKE_CO_HOST', member)">Thu hồi Co-Host</button>
           <button type="button" [disabled]="busy" (click)="ask('MUTE', member)">Tắt micro</button>
           <button type="button" [disabled]="busy" (click)="ask('REQUEST_UNMUTE', member)">Yêu cầu bật micro</button>
+          <button type="button" [disabled]="busy" (click)="ask('REQUEST_VIDEO', member)">Yêu cầu bật camera</button>
           <button type="button" [disabled]="busy" (click)="ask('STOP_SCREEN', member)">Dừng chia sẻ</button>
           <button type="button" class="danger" [disabled]="busy" (click)="ask('REMOVE', member)">Xóa khỏi phòng</button>
         </div>
       </li>
     </ul>
-    <button type="button" class="danger end-meeting" *ngIf="isHost" [disabled]="busy" (click)="ask('END')">Kết thúc cuộc họp cho tất cả</button>
+    <p class="empty-search" *ngIf="!visibleMembers.length">Không tìm thấy thành viên.</p>
+    <p class="help">Thiết bị hiển thị theo cập nhật từ người tham gia. Dấu ? là chưa nhận trạng thái.</p>
+    <div class="participants-footer">
+      <button type="button" class="invite-button" (click)="invite.emit()"><i class="fas fa-link" aria-hidden="true"></i> Mời tham gia</button>
+      <button type="button" class="danger end-meeting" *ngIf="isHost" [disabled]="busy" (click)="ask('END')">Kết thúc cuộc họp</button>
+    </div>
   </ng-container>
   <div class="confirm-backdrop" *ngIf="pending">
     <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="role-confirmation">

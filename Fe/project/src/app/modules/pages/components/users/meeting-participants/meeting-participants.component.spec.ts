@@ -36,6 +36,29 @@ describe('MeetingParticipantsComponent', () => {
     expect(rows[2].textContent).toContain('Thành viên');
   });
 
+  it('searches Vietnamese names without accents and prioritizes raised hands', () => {
+    component.state.participants[2].displayName = 'Đặng Thành Viên';
+    component.query = 'dang thanh';
+    expect(component.visibleMembers.map(m => m.userName)).toEqual(['member']);
+    component.query = '';
+    component.media = { member: { handRaised: true } };
+    expect(component.visibleMembers[0].userName).toBe('member');
+  });
+
+  it('toggles own devices locally and confirms camera requests for other members', () => {
+    const own = jasmine.createSpy('own');
+    const command = jasmine.createSpy('command');
+    component.toggleSelfVideo.subscribe(own);
+    component.command.subscribe(command);
+    component.cameraAction(component.state.participants[0]);
+    expect(own).toHaveBeenCalled();
+    expect(command).not.toHaveBeenCalled();
+    component.cameraAction(component.state.participants[2]);
+    expect(command).not.toHaveBeenCalled();
+    component.confirm();
+    expect(command).toHaveBeenCalledWith({ action: 'REQUEST_VIDEO', targetUserId: 3, version: 7 });
+  });
+
   it('confirms the selected member before emitting a transfer', () => {
     const command = jasmine.createSpy('command');
     component.command.subscribe(command);

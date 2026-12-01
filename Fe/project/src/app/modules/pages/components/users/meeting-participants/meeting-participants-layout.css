@@ -1,0 +1,32 @@
+:host { display: block; min-height: 0; }
+.participants-panel { display: flex; flex-direction: column; padding: 16px 12px 12px; max-height: min(70dvh, 620px); overflow: hidden; border-color: #e3e7ee; }
+h3 { display: flex; align-items: center; gap: 8px; font-size: 16px; margin-bottom: 12px; }
+.member-total { background: #eef2f7; color: #52617a; padding: 2px 7px; border-radius: 9px; font-size: 12px; }
+.member-search { display: flex; align-items: center; flex-shrink: 0; gap: 8px; padding: 8px 10px; border: 1px solid #e3e7ee; border-radius: 10px; background: #f8fafc; color: #7b8493; font-size: 12px; margin-bottom: 8px; }
+.member-search input { width: 100%; min-width: 0; border: 0; background: transparent; outline: none; font-size: 13px; }
+.member-search:focus-within { outline: 2px solid #96b5fa; }
+ul { overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+li { padding: 3px 0; border-color: #f0f2f6; }
+.member-static { padding: 8px 2px; gap: 5px; }
+.member-identity { flex: 1 1 0; gap: 8px; }
+.member-name { font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-name > span { color: #7b8493; font-weight: 400; }
+.role-label { font-size: 11px; }
+.member-devices { display: flex; gap: 2px; flex-shrink: 0; }
+button.device-button { position: relative; width: 29px; height: 30px; padding: 0; border: 0; background: #f5f7fb; color: #52617a; font-size: 12px; }
+button.device-button.device-off { color: #bf3440; background: #fff1f2; }
+button.device-button.device-unknown { color: #98a2b3; }
+button.device-button:disabled { opacity: .75; cursor: default; }
+button.device-button:not(:disabled):hover { outline: 1px solid #c6d3e5; }
+.unknown-mark { position: absolute; bottom: -2px; right: 2px; font-size: 9px; }
+button.member-toggle { width: 26px; height: 30px; flex-basis: 26px; }
+.hand-marker { font-size: 13px; }
+.member-actions { margin: 0 0 8px; background: #fafbfe; box-shadow: none; }
+.member-actions button { font-size: 12px; background: transparent; }
+.help { font-size: 11px; line-height: 16px; color: #7b8493; margin: 10px 2px 8px; flex-shrink: 0; }
+.empty-search { color: #7b8493; font-size: 13px; text-align: center; padding: 16px 4px; }
+.participants-footer { display: flex; gap: 8px; flex-shrink: 0; border-top: 1px solid #e8edf4; padding-top: 10px; }
+.participants-footer button { flex: 1 1 0; font-size: 12px; padding: 8px; }
+.participants-footer .end-meeting { width: auto; margin: 0; }
+.invite-button { color: #344054; background: #f2f5fa; }
+@media (max-height: 500px) { .participants-panel { max-height: calc(100dvh - 150px); padding-top: 8px; } h3 { margin-bottom: 8px; } .help { display: none; } }

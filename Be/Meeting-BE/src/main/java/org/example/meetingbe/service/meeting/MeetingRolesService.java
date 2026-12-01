@@ -230,14 +230,14 @@ public class MeetingRolesService {
                             participants.save(removed);
                             if (targetId.equals(oldCoHost)) meeting.setCoHost(null);
                         }
-                        case "MUTE", "REQUEST_UNMUTE", "STOP_SCREEN" -> { }
+                        case "MUTE", "REQUEST_UNMUTE", "REQUEST_VIDEO", "STOP_SCREEN" -> { }
                         default -> throw error(HttpStatus.BAD_REQUEST, "Thao tác không hợp lệ.");
                     }
                 }
                 record(meeting, actor.getId(), action, oldHost, oldCoHost);
             });
             // These messages are sent only after the database transaction commits.
-            if (Set.of("REMOVE", "MUTE", "REQUEST_UNMUTE", "STOP_SCREEN").contains(action)) {
+            if (Set.of("REMOVE", "MUTE", "REQUEST_UNMUTE", "REQUEST_VIDEO", "STOP_SCREEN").contains(action)) {
                 for (MeetingRoomSessions.Connection c : sessions.inRoom(room))
                     if (c.userId().equals(targetId)) sessions.send(c, Map.of("type", "meeting-command",
                             "roomId", room, "action", action, "actorName", actorName));

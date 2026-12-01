@@ -1,0 +1,49 @@
+.waiting-lobby { min-height: 100vh; min-height: 100dvh; box-sizing: border-box; padding: 24px 16px; background: #f4f6fa; }
+.waiting-card.prejoin-card { width: min(940px, 100%); max-width: 940px; padding: 28px; text-align: left; border: 1px solid #e3e7ee; box-shadow: 0 12px 48px #1c294710; }
+.prejoin-eyebrow { color: #7b8493; font-size: 12px; letter-spacing: .02em; margin-bottom: 10px; }
+.prejoin-eyebrow i { color: #c2363f; margin-right: 6px; }
+.prejoin-card h1 { font-size: 26px; margin: 0 0 24px; color: #26344b; }
+.prejoin-layout { display: grid; grid-template-columns: 1.2fr 1fr; gap: 28px; align-items: start; }
+.prejoin-devices, .prejoin-admission { min-width: 0; }
+.preview-surface { position: relative; width: 100%; aspect-ratio: 4/3; background: #182438; border-radius: 18px; overflow: hidden; }
+.preview-surface video { width: 100%; height: 100%; object-fit: contain; display: block; transform: scaleX(-1); }
+.preview-surface video.preview-off { opacity: 0; }
+.preview-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; color: #b4c0d1; }
+.preview-placeholder > span { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 50%; background: #2d3c54; color: #fff; font-size: 30px; }
+.preview-placeholder small { font-size: 12px; }
+.preview-name { position: absolute; bottom: 12px; left: 12px; font-size: 11px; color: white; background: #0005; padding: 4px 7px; border-radius: 6px; }
+.preview-controls { display: flex; gap: 10px; margin-top: 12px; }
+.waiting-card .preview-toggle { margin: 0; flex: 1; border: 1px solid #d7dfeb; background: #f0f4f9; color: #344054; border-radius: 11px; padding: 10px 8px; font-size: 12px; }
+.waiting-card .preview-toggle i { margin-right: 5px; }
+.waiting-card .preview-toggle.device-off { background: #fff1f2; color: #bd3440; border-color: #f4d4d8; }
+.preview-meter { height: 6px; background: #e2e8f0; border-radius: 3px; overflow: hidden; margin-top: 16px; }
+.preview-meter span { display: block; height: 100%; background: #34a875; transition: width .1s linear; }
+.meter-label { display: block; color: #7b8493; font-size: 11px; line-height: 17px; margin-top: 6px; }
+.waiting-card .device-settings-toggle { margin: 12px 0 0; padding: 6px 0; border: 0; background: transparent; color: #52617a; font-size: 12px; }
+.device-settings-toggle i { font-size: 9px; margin-left: 8px; }
+.preview-device-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding-top: 8px; }
+.preview-device-settings label { color: #52617a; font-size: 11px; }
+.preview-device-settings select { width: 100%; margin-top: 5px; padding: 8px; border: 1px solid #d7dfeb; border-radius: 8px; background: #fff; color: #344054; font-size: 12px; }
+.prejoin-admission > p { font-size: 13px; line-height: 21px; margin: 0 0 16px; color: #52617a; }
+.prejoin-admission strong { display: block; font-size: 20px; color: #26344b; margin-top: 4px; }
+.prejoin-admission .prejoin-status { background: #eef3fa; padding: 12px 14px; border-radius: 10px; color: #344054; }
+.prejoin-privacy { font-size: 12px !important; color: #7b8493 !important; }
+.prejoin-privacy i { color: #34a875; margin-right: 5px; }
+.prejoin-admission button { margin: 6px 0; width: 100%; font-size: 13px; }
+.waiting-card .join-approved { background: #c2363f; color: #fff; border-color: #c2363f; padding: 12px; }
+.waiting-card button:disabled { opacity: .55; cursor: wait; }
+.prejoin-card .ai-error { font-size: 12px; line-height: 18px; margin-top: 12px; }
+.participants-popover { width: 390px; }
+@media (max-width: 700px) {
+  .waiting-lobby { padding: 14px 10px; align-items: flex-start; }
+  .waiting-card.prejoin-card { padding: 20px 16px; border-radius: 18px; }
+  .prejoin-card h1 { font-size: 22px; margin-bottom: 18px; }
+  .prejoin-layout { grid-template-columns: 1fr; gap: 20px; }
+  .preview-surface { aspect-ratio: 16/10; }
+  .prejoin-admission strong { font-size: 18px; }
+}
+@media (max-width: 900px), (max-height: 500px) and (max-width: 1100px) {
+  .meet-container .participants-popover { position: fixed; left: 10px !important; right: 10px; top: auto !important; bottom: calc(86px + env(safe-area-inset-bottom)); width: auto; max-width: none; max-height: calc(100dvh - 150px); overflow-y: auto; border-radius: 18px; padding-top: 32px; }
+  .participants-drag-handle { display: none; }
+  .participants-close { top: 3px; right: 10px; }
+}

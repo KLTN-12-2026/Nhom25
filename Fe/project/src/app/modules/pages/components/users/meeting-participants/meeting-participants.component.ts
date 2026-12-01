@@ -1,11 +1,11 @@
 import { Component, ElementRef, EventEmitter, HostListener, Input, Output } from '@angular/core';
 import { avatarColor, avatarInitial } from '../participant-avatar';
-import { MeetingAction, MeetingParticipant, MeetingRoleCommand, MeetingRolesDto } from 'src/app/models/DTO/MeetingRolesDto';
+import { MeetingAction, MeetingParticipant, MeetingRoleCommand, MeetingRolesDto, MeetingMediaState } from 'src/app/models/DTO/MeetingRolesDto';
 
 @Component({
   selector: 'app-meeting-participants',
   templateUrl: './meeting-participants.component.html',
-  styleUrls: ['./meeting-participants.component.css']
+  styleUrls: ['./meeting-participants.component.css', './meeting-participants-layout.css']
 })
 export class MeetingParticipantsComponent {
   @Input() state: MeetingRolesDto | null = null;
@@ -13,8 +13,14 @@ export class MeetingParticipantsComponent {
   @Input() busy = false;
   @Input() loading = false;
   @Input() error = '';
+  @Input() media: { [name: string]: MeetingMediaState } = {};
+  @Input() deviceBusy = false;
   @Output() retry = new EventEmitter<void>();
   @Output() command = new EventEmitter<MeetingRoleCommand>();
+  @Output() toggleSelfMic = new EventEmitter<void>();
+  @Output() toggleSelfVideo = new EventEmitter<void>();
+  @Output() invite = new EventEmitter<void>();
+  query = '';
   pending: MeetingRoleCommand | null = null;
   confirmation = '';
   openMenuId: number | null = null;
@@ -22,6 +28,26 @@ export class MeetingParticipantsComponent {
   readonly avatarInitial = avatarInitial;
 
   constructor(private element: ElementRef) {}
+
+  private normalize(value: string): string {
+    return (value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
+  }
+  get visibleMembers(): MeetingParticipant[] {
+    const query = this.normalize(this.query.trim());
+    const rank = { HOST: 0, CO_HOST: 1, PARTICIPANT: 2 };
+    return (this.state?.participants || []).filter(m => this.normalize(m.displayName + ' ' + m.userName).includes(query))
+      .slice().sort((a, b) => Number(!!this.device(b).handRaised) - Number(!!this.device(a).handRaised)
+        || rank[a.role] - rank[b.role] || a.userName.localeCompare(b.userName));
+  }
+  device(member: MeetingParticipant): MeetingMediaState { return this.media[member.userName] || {}; }
+  micAction(member: MeetingParticipant): void {
+    if (member.userName === this.myName) { if (!this.deviceBusy) this.toggleSelfMic.emit(); }
+    else if (!this.busy && this.canManage(member)) this.ask(this.device(member).micEnabled ? 'MUTE' : 'REQUEST_UNMUTE', member);
+  }
+  cameraAction(member: MeetingParticipant): void {
+    if (member.userName === this.myName) { if (!this.deviceBusy) this.toggleSelfVideo.emit(); }
+    else if (!this.busy && this.canManage(member)) this.ask('REQUEST_VIDEO', member);
+  }
 
   toggleMenu(member: MeetingParticipant): void {
     if (this.busy || !this.canManage(member)) return;
@@ -72,6 +98,7 @@ export class MeetingParticipantsComponent {
       TRANSFER_HOST: 'Chuyển quyền Host cho', SET_CO_HOST: 'Bổ nhiệm Co-Host cho',
       REVOKE_CO_HOST: 'Thu hồi quyền Co-Host của', REMOVE: 'Xóa khỏi phòng',
       MUTE: 'Tắt micro của', REQUEST_UNMUTE: 'Gửi yêu cầu bật micro cho',
+      REQUEST_VIDEO: 'Gửi yêu cầu bật camera cho',
       STOP_SCREEN: 'Dừng chia sẻ màn hình của', END: 'Kết thúc cuộc họp cho tất cả mọi người'
     };
     this.confirmation = labels[action] + (member ? ' ' + member.displayName : '') + '?';

@@ -123,6 +123,16 @@ class MeetingRolesServiceTest {
     }
 
     @Test
+    void cameraRequestUsesTheSameModerationPermissions() {
+        assertThrows(ResponseStatusException.class,
+                () -> service.change("room", "user3", "REQUEST_VIDEO", 2L, 0L));
+        meeting.setCoHost(accounts.get(2L));
+        assertThrows(ResponseStatusException.class,
+                () -> service.change("room", "user2", "REQUEST_VIDEO", 1L, 0L));
+        assertDoesNotThrow(() -> service.change("room", "user2", "REQUEST_VIDEO", 3L, 0L));
+    }
+
+    @Test
     void coHostCanRemoveOrdinaryMemberButCannotRemoveHost() {
         meeting.setCoHost(accounts.get(2L));
         assertThrows(ResponseStatusException.class,

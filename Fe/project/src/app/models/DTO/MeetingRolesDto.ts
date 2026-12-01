@@ -1,6 +1,12 @@
 export type MeetingRole = 'HOST' | 'CO_HOST' | 'PARTICIPANT';
 export type MeetingAction = 'TRANSFER_HOST' | 'SET_CO_HOST' | 'REVOKE_CO_HOST'
-  | 'REMOVE' | 'MUTE' | 'REQUEST_UNMUTE' | 'STOP_SCREEN' | 'END';
+  | 'REMOVE' | 'MUTE' | 'REQUEST_UNMUTE' | 'REQUEST_VIDEO' | 'STOP_SCREEN' | 'END';
+
+export interface MeetingMediaState {
+  micEnabled?: boolean;
+  videoEnabled?: boolean;
+  handRaised?: boolean;
+}
 
 export interface MeetingParticipant {
   userId: number;
