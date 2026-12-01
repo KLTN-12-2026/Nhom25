@@ -13,9 +13,12 @@ import java.util.*;
 @Service
 public class VNPayService {
     public String createOrder(int total, String orderInfor){
+        return createOrder(total, orderInfor, java.util.UUID.randomUUID().toString().replace("-", ""));
+    }
+    public String createOrder(int total, String orderInfor, String reference){
         String vnp_Version = "2.1.0";
         String vnp_Command = "pay";
-        String vnp_TxnRef = VNPayConfig.getRandomNumber(8);
+        String vnp_TxnRef = reference;
         String vnp_IpAddr = "127.0.0.1";
         String vnp_TmnCode = VNPayConfig.vnp_TmnCode;
         String orderType = "order-type";
@@ -24,7 +27,7 @@ public class VNPayService {
         vnp_Params.put("vnp_Version", vnp_Version);
         vnp_Params.put("vnp_Command", vnp_Command);
         vnp_Params.put("vnp_TmnCode", vnp_TmnCode);
-        vnp_Params.put("vnp_Amount", String.valueOf(total*100));
+        vnp_Params.put("vnp_Amount", String.valueOf(Math.multiplyExact((long) total, 100)));
         vnp_Params.put("vnp_CurrCode", "VND");
 
         vnp_Params.put("vnp_TxnRef", vnp_TxnRef);
@@ -38,7 +41,7 @@ public class VNPayService {
         vnp_Params.put("vnp_ReturnUrl", VNPayConfig.vnp_Returnurl);
         vnp_Params.put("vnp_IpAddr", vnp_IpAddr);
 
-        Calendar cld = Calendar.getInstance(TimeZone.getTimeZone("Etc/GMT+7"));
+        Calendar cld = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
         SimpleDateFormat formatter = new SimpleDateFormat("yyyyMMddHHmmss");
         String vnp_CreateDate = formatter.format(cld.getTime());
         vnp_Params.put("vnp_CreateDate", vnp_CreateDate);
@@ -82,6 +85,8 @@ public class VNPayService {
     }
 
     public int orderReturn(HttpServletRequest request) {
+        if (request.getParameter("vnp_SecureHash") == null || request.getParameter("vnp_TxnRef") == null
+                || request.getParameter("vnp_Amount") == null) return -1;
         Map fields = new HashMap();
         for (Enumeration params = request.getParameterNames(); params.hasMoreElements(); ) {
             String fieldName = (String) params.nextElement();
@@ -113,7 +118,8 @@ public class VNPayService {
         }
         String signValue = VNPayConfig.hashAllFields(fields);
         if (signValue.equals(vnp_SecureHash)) {
-            if ("00".equals(request.getParameter("vnp_TransactionStatus"))) {
+            if ("00".equals(request.getParameter("vnp_TransactionStatus"))
+                    && "00".equals(request.getParameter("vnp_ResponseCode"))) {
                 return 1;
             } else {
                 return 0;

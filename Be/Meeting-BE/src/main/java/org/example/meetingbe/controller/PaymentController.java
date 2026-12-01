@@ -32,6 +32,8 @@ public class PaymentController {
     private VNPayService vnPayService;
     @Autowired
     private IUserService userService;
+    @Autowired private org.example.meetingbe.security.AccountAccess access;
+    @Autowired private org.example.meetingbe.service.payment.PaymentOrderService orders;
 
     @GetMapping("/revenue")//Tong doanh thu
     public Double getTotalRevenue(){
@@ -51,7 +53,8 @@ public class PaymentController {
     }
 
     @GetMapping("/total-spent")//tong chi tieu cua 1 user
-    public Double getTotalSpentByUser(@RequestParam Long userId) {
+    public Double getTotalSpentByUser(@RequestParam Long userId, org.springframework.security.core.Authentication auth) {
+        access.own(auth, userId);
         return paymentService.getTotalSpentByUser(userId);
     }
 
@@ -64,9 +67,14 @@ public class PaymentController {
     public ResponseEntity<Map<String, String>> submidOrder(HttpServletRequest request,
                                                            @RequestParam(value = "amount", defaultValue = "1000000") int orderTotal,
                                                            @RequestParam("orderInfo") String orderInfo,
-                                                           @RequestParam("userName") String userName){
+                                                           @RequestParam("userName") String userName,
+                                                           org.springframework.security.core.Authentication auth){
+        userName = access.current(auth).getUserName();
+        if (orderTotal != 1000000 || orderInfo.length() > 200 || orderInfo.contains("|userName="))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "Thông tin gói thanh toán không hợp lệ.");
         String modifiedOrderInfo = orderInfo + "|userName=" + userName;
-        String vnpayUrl = vnPayService.createOrder(orderTotal, modifiedOrderInfo);
+        String vnpayUrl = orders.begin(access.current(auth), orderInfo);
         Map<String, String> response = new HashMap<>();
         response.put("redirectUrl", vnpayUrl);
         return ResponseEntity.ok(response);
@@ -74,15 +82,7 @@ public class PaymentController {
 
     @GetMapping("/vnpay-payment")
     public ResponseEntity<Boolean> GetMapping(HttpServletRequest request) throws MessagingException {
-        request.getParameterMap().forEach((k, v) -> System.out.println(k + " = " + Arrays.toString(v)));
-        int paymentStatus =vnPayService.orderReturn(request);
-        String userName = (String) request.getAttribute("userName");
-        if(paymentStatus == 1){
-            userService.updateUserVip(userName);
-            paymentService.addNewPayment(userName);
-            return ResponseEntity.ok(true);
-        }
-        return ResponseEntity.ok(false);
+        return ResponseEntity.ok(orders.complete(request));
     }
 
 }

@@ -11,6 +11,9 @@ import java.util.List;
 
 @Repository
 public interface IPaymentRepo extends JpaRepository<Payment, Long> {
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Payment p where p.reference = :ref")
+    java.util.Optional<Payment> findOrder(@Param("ref") String reference);
     @Query("SELECT SUM(p.total) FROM Payment p WHERE p.status = true")
     Double getTotalRevenue();
 
@@ -37,7 +40,7 @@ public interface IPaymentRepo extends JpaRepository<Payment, Long> {
 
     @Query("SELECT DISTINCT FUNCTION('YEAR', p.createAt) FROM Payment p ORDER BY FUNCTION('YEAR', p.createAt)")
     List<Integer> findAllYears();
-    @Query("SELECT COUNT(p) FROM Payment p WHERE FUNCTION('YEAR', p.createAt) = :year")
+    @Query("SELECT COUNT(p) FROM Payment p WHERE p.status = true AND FUNCTION('YEAR', p.createAt) = :year")
     long countByYear(int year);
 
 }

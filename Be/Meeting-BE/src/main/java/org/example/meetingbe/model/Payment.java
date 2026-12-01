@@ -7,6 +7,10 @@ import java.time.LocalDateTime;
 
 @Entity
 public class Payment {
+    @Column(unique = true, length = 40)
+    private String reference;
+    public String getReference() { return reference; }
+    public void setReference(String value) { reference = value; }
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
