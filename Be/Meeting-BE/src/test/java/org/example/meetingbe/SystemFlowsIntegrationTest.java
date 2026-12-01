@@ -1,0 +1,220 @@
+package org.example.meetingbe;
+
+import com.fasterxml.jackson.databind.*;
+import org.example.meetingbe.model.*;
+import org.example.meetingbe.repository.*;
+import org.example.meetingbe.security.jwt.JwtTokenProvider;
+import org.example.meetingbe.security.userpricipal.UserPrinciple;
+import org.example.meetingbe.service.mailSender.MailRegister;
+import org.example.meetingbe.service.meetingSummaries.GeminiMeetingService;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.*;
+import java.net.*;
+import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/** Real HTTP, security filters and MySQL. Email and AI providers are mocked, never sent externally. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class SystemFlowsIntegrationTest {
+    static final String SCHEMA = "nhom25_system_test_" + UUID.randomUUID().toString().replace("-", "");
+    @DynamicPropertySource static void database(DynamicPropertyRegistry p) {
+        p.add("spring.datasource.url", () -> "jdbc:mysql://localhost:3306/" + SCHEMA + "?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true");
+        p.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
+        p.add("PUBLIC_APP_URL", () -> "https://meeting.example.test");
+    }
+    @LocalServerPort int port;
+    @Autowired ObjectMapper json;
+    @Autowired IUserRepo users;
+    @Autowired IRoleRepo roles;
+    @Autowired IMeetingRepo meetings;
+    @Autowired IParticipantsRepo participants;
+    @Autowired IPaymentRepo payments;
+    @Autowired PasswordEncoder passwords;
+    @Autowired JwtTokenProvider jwt;
+    @MockBean MailRegister mail;
+    @MockBean GeminiMeetingService ai;
+    @MockBean org.example.meetingbe.service.meetingAi.MeetingAiService assistant;
+    final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    final List<WebSocket> sockets = new ArrayList<>();
+    User member, admin, other;
+    @BeforeEach void fixtures() {
+        member = account(false); admin = account(true); other = account(false);
+    }
+    @AfterEach void closeSockets() { sockets.forEach(WebSocket::abort); sockets.clear(); }
+    User account(boolean administrator) {
+        User u = new User(); String name = "qa_" + UUID.randomUUID().toString().substring(0, 12);
+        u.setUserName(name); u.setEmail(name + "@example.test"); u.setPassword(passwords.encode("Test12345"));
+        u.setProvider("local"); u.setVip(false); u.setRoles(roles.findByRoleName(administrator ? "ADMIN" : "USER"));
+        return users.saveAndFlush(u);
+    }
+    String token(User u) { return jwt.generateToken(new UsernamePasswordAuthenticationToken(new UserPrinciple(u), null, List.of())); }
+    HttpResponse<String> call(String method, String path, User user, Object body) throws Exception {
+        HttpRequest.Builder r = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).timeout(Duration.ofSeconds(60))
+                .header("Content-Type", "application/json");
+        if (user != null) r.header("Authorization", "Bearer " + token(user));
+        return http.send(r.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build(), HttpResponse.BodyHandlers.ofString());
+    }
+    JsonNode body(HttpResponse<String> response, int status) throws Exception {
+        assertEquals(status, response.statusCode(), response.body()); return json.readTree(response.body());
+    }
+    JsonNode room(User host) throws Exception {
+        JsonNode room = body(call("POST", "/api/meetings", host, Map.of("title", "QA " + host.getUserName())), 200);
+        String code = room.path("code").asText();
+        String ticket = body(call("POST", "/api/meetings/" + code + "/connection-ticket", host, Map.of()), 200).path("ticket").asText();
+        CountDownLatch admitted = new CountDownLatch(1);
+        WebSocket socket = http.newWebSocketBuilder().header("Origin", "http://localhost:4200")
+                .buildAsync(URI.create("ws://localhost:" + port + "/signaling"), new WebSocket.Listener() {
+                    final StringBuilder buffer = new StringBuilder();
+                    @Override public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
+                        buffer.append(data);
+                        if (last) { if (buffer.toString().contains("meeting-roles-updated")) admitted.countDown(); buffer.setLength(0); }
+                        ws.request(1); return null;
+                    }
+                }).get(10, TimeUnit.SECONDS);
+        sockets.add(socket);
+        socket.sendText(json.writeValueAsString(Map.of("type", "new-participant", "roomId", code, "ticket", ticket)), true).join();
+        assertTrue(admitted.await(10, TimeUnit.SECONDS), "Host did not join"); return room;
+    }
+
+    @Test void registrationValidationLoginAndDuplicateAreHandled() throws Exception {
+        assertEquals(400, call("POST", "/api/user/register", null, Map.of("userName", "", "email", "bad", "password", "1")).statusCode());
+        String name = "reg_" + UUID.randomUUID().toString().substring(0, 12);
+        Map<String,String> form = Map.of("userName", name, "email", name + "@example.test", "password", "Test12345");
+        assertEquals(200, call("POST", "/api/user/register", null, form).statusCode());
+        assertEquals(409, call("POST", "/api/user/register", null, form).statusCode());
+        JsonNode login = body(call("POST", "/api/user/login", null, Map.of("userName", name, "password", "Test12345")), 200);
+        assertTrue(login.path("token").asText().length() > 20); assertEquals(name, login.path("name").asText());
+        assertEquals(401, call("POST", "/api/user/login", null, Map.of("userName", name, "password", "wrong")).statusCode());
+        assertEquals(400, call("POST", "/api/user/google", null, Map.of()).statusCode());
+        verify(mail).sendEmailRegister(name + "@example.test", name);
+    }
+    @Test void blockedAccountCannotLoginOrUseOldJwt() throws Exception {
+        String old = token(member); member.setStatus(true); users.saveAndFlush(member);
+        assertEquals(401, call("POST", "/api/user/login", null, Map.of("userName", member.getUserName(), "password", "Test12345")).statusCode());
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/participants/me"))
+                .header("Authorization", "Bearer " + old).GET().build();
+        assertEquals(401, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+    @Test void historyReadsDatabaseScopesOwnerAndContainsNoAccountSecrets() throws Exception {
+        assertEquals(400, call("POST", "/api/meetings", member, Map.of()).statusCode());
+        JsonNode created = room(member); String code = created.path("code").asText();
+        JsonNode result = body(call("GET", "/api/participants/me", member, null), 200);
+        assertEquals(1, result.path("totalElements").asInt());
+        JsonNode entry = result.path("content").get(0);
+        assertEquals(code, entry.path("meeting").path("code").asText());
+        assertFalse(result.toString().contains("password")); assertFalse(result.toString().contains("passcodeHash"));
+        assertEquals(0, body(call("GET", "/api/participants/me", other, null), 200).path("totalElements").asInt());
+        assertEquals(1, body(call("GET", "/api/participants/me?search=" + code, member, null), 200).path("totalElements").asInt());
+        assertEquals(0, body(call("GET", "/api/participants/me?search=missing", member, null), 200).path("totalElements").asInt());
+        assertEquals(401, call("GET", "/api/participants/me", null, null).statusCode());
+        assertEquals(403, call("GET", "/api/participants/getAllByUserId?userId=" + member.getId(), other, null).statusCode());
+        assertEquals(400, call("GET", "/api/participants/me?page=-1", member, null).statusCode());
+        assertEquals(400, call("GET", "/api/participants/me?size=1000", member, null).statusCode());
+    }
+    @Test void administrationIsDeniedToGuestsAndMembers() throws Exception {
+        for (String path : List.of("/api/user/getPageUser", "/api/page/getPageContact", "/api/payment/revenue", "/api/admin/streak/rewards")) {
+            assertEquals(401, call("GET", path, null, null).statusCode(), path);
+            assertEquals(403, call("GET", path, member, null).statusCode(), path);
+            assertEquals(200, call("GET", path, admin, null).statusCode(), path);
+        }
+        var list = body(call("GET", "/api/user/getPageUser", admin, null), 200);
+        assertFalse(list.toString().contains("password"));
+    }
+    @Test void profileCannotChangeAnotherAccountOrOwnPrivileges() throws Exception {
+        assertEquals(403, call("GET", "/api/user/getByUserName/" + other.getUserName(), member, null).statusCode());
+        Map<String,Object> profile = Map.of("id", other.getId(), "email", member.getEmail(), "firstName", "Edited",
+                "userName", other.getUserName(), "vip", true);
+        assertEquals(403, call("PUT", "/api/user/updateProfile/" + other.getId(), member, profile).statusCode());
+        assertEquals(200, call("PUT", "/api/user/updateProfile/" + member.getId(), member, profile).statusCode());
+        User saved = users.findById(member.getId()).orElseThrow();
+        assertEquals(member.getUserName(), saved.getUserName()); assertFalse(Boolean.TRUE.equals(saved.getVip()));
+        assertEquals("Edited", saved.getFirstName()); assertEquals(other.getUserName(), users.findById(other.getId()).orElseThrow().getUserName());
+    }
+    @Test void contactsAreValidatedAndCannotImpersonateUsers() throws Exception {
+        assertEquals(400, call("POST", "/api/page/addNewContact", null, Map.of("content", "")).statusCode());
+        JsonNode contact = body(call("POST", "/api/page/addNewContact", member,
+                Map.of("content", "QA contact", "status", true, "user", Map.of("id", other.getId()))), 201);
+        assertFalse(contact.path("status").asBoolean()); assertEquals(member.getId().longValue(), contact.path("user").path("id").asLong());
+        assertFalse(contact.toString().contains("password"));
+    }
+    @Test void scheduleUsesAuthenticatedCreatorAndConfiguredPublicLink() throws Exception {
+        Map<String,Object> form = Map.of("title", "QA schedule", "email", "invite@example.test", "userName", other.getUserName(),
+                "createAt", LocalDateTime.now().plusDays(1).toString());
+        assertEquals(401, call("POST", "/api/schedule/submit", null, form).statusCode());
+        assertEquals(200, call("POST", "/api/schedule/submit", member, form).statusCode());
+        verify(mail).sendSchedule(eq("invite@example.test"), eq("QA schedule"), any(), startsWith("https://meeting.example.test/"));
+        Map<String,Object> past = new HashMap<>(form); past.put("createAt", LocalDateTime.now().minusDays(1).toString());
+        assertEquals(400, call("POST", "/api/schedule/submit", member, past).statusCode());
+    }
+    @Test void paymentValidatesOwnerAmountAndRejectsUnsignedCallbacks() throws Exception {
+        assertEquals(401, call("POST", "/api/payment/submitOrder?amount=1000000&orderInfo=test&userName=other", null, Map.of()).statusCode());
+        assertEquals(400, call("POST", "/api/payment/submitOrder?amount=1&orderInfo=test&userName=other", member, Map.of()).statusCode());
+        assertEquals(403, call("GET", "/api/payment/total-spent?userId=" + other.getId(), member, null).statusCode());
+        assertEquals("false", call("GET", "/api/payment/vnpay-payment?vnp_TransactionStatus=00", null, null).body());
+        assertFalse(Boolean.TRUE.equals(users.findById(member.getId()).orElseThrow().getVip()));
+    }
+    @Test void paymentReceiptIsBoundToOrderAndReplayDoesNotDuplicateRevenue() throws Exception {
+        JsonNode started = body(call("POST", "/api/payment/submitOrder?amount=1000000&orderInfo=QA&userName=" + other.getUserName(), member, Map.of()), 200);
+        Map<String,String> query = new HashMap<>();
+        for (String part : URI.create(started.path("redirectUrl").asText()).getRawQuery().split("&")) {
+            String[] kv = part.split("=", 2); query.put(kv[0], URLDecoder.decode(kv[1], StandardCharsets.UTF_8));
+        }
+        String ref = query.get("vnp_TxnRef");
+        Map<String,String> receipt = new HashMap<>(Map.of("vnp_TxnRef", ref, "vnp_Amount", "100000000",
+                "vnp_TransactionStatus", "00", "vnp_ResponseCode", "00", "vnp_OrderInfo", "QA|userName=" + other.getUserName()));
+        Map<String,String> encoded = new HashMap<>(); receipt.forEach((k,v) -> encoded.put(k, URLEncoder.encode(v, StandardCharsets.US_ASCII)));
+        receipt.put("vnp_SecureHash", org.example.meetingbe.config.VNPayConfig.hashAllFields(encoded));
+        String parameters = receipt.entrySet().stream().map(e -> e.getKey() + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
+                .collect(java.util.stream.Collectors.joining("&"));
+        long before = payments.count();
+        assertEquals("true", call("GET", "/api/payment/vnpay-payment?" + parameters, null, null).body());
+        assertEquals("true", call("GET", "/api/payment/vnpay-payment?" + parameters, null, null).body());
+        assertEquals(before, payments.count());
+        assertTrue(Boolean.TRUE.equals(users.findById(member.getId()).orElseThrow().getVip()));
+        assertFalse(Boolean.TRUE.equals(users.findById(other.getId()).orElseThrow().getVip()));
+    }
+    @Test void rewardsAndRecordEndpointsRespectAuthentication() throws Exception {
+        assertEquals(401, call("GET", "/api/rewards/me", null, null).statusCode());
+        assertEquals(200, call("GET", "/api/rewards/me", member, null).statusCode());
+        assertEquals(403, call("GET", "/api/rewards/admin/rules", member, null).statusCode());
+        assertEquals(200, call("GET", "/api/rewards/admin/rules", admin, null).statusCode());
+        assertEquals(401, call("GET", "/api/meetingRecord/9999", null, null).statusCode());
+        assertEquals(403, call("POST", "/api/client/streak/checkin/" + other.getUserName(), member, Map.of()).statusCode());
+    }
+    @Test void notesExportsAiAndSummaryPersistenceUseAuthorizedMeeting() throws Exception {
+        JsonNode meeting = room(member); String code = meeting.path("code").asText(); long id = meeting.path("id").asLong();
+        String base = "/api/meetings/" + code + "/note";
+        assertEquals(200, call("POST", base + "/entries", member, Map.of("content", "QA personal note")).statusCode());
+        assertEquals(403, call("GET", base + "/entries", other, null).statusCode());
+        assertTrue(call("GET", base + "/export?format=txt", member, null).body().contains("QA personal note"));
+        HttpResponse<String> word = call("GET", base + "/export?format=docx", member, null);
+        assertEquals(200, word.statusCode()); assertTrue(word.headers().firstValue("Content-Type").orElse("").contains("wordprocessingml"));
+        when(assistant.answer(eq("test"), anyString(), anyList())).thenReturn("QA answer");
+        assertEquals("QA answer", body(call("POST", "/api/meeting/rooms/" + code + "/ai-chat", member, Map.of("question", "test")), 200).path("answer").asText());
+        when(ai.summarize(any(), eq("audio/webm"))).thenReturn(new GeminiMeetingService.Result("QA summary", "QA transcript"));
+        String boundary = "qa-boundary";
+        String multipart = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"meetingId\"\r\n\r\n" + id
+                + "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"test.webm\"\r\nContent-Type: audio/webm\r\n\r\nfake-audio\r\n--" + boundary + "--\r\n";
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/meeting/upload-audio"))
+                .header("Authorization", "Bearer " + token(member)).header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofString(multipart)).build();
+        body(http.send(request, HttpResponse.BodyHandlers.ofString()), 200);
+        assertEquals("QA transcript", body(call("GET", "/api/meeting/" + id + "/summary", member, null), 200).path("transcript").asText());
+        assertEquals(403, call("GET", "/api/meeting/" + id + "/summary", other, null).statusCode());
+        assertEquals(400, call("POST", "/api/meetingRecord/", member, Map.of("meetingId", id, "recordUrl", "C:/fakepath/test.webm")).statusCode());
+    }
+}
