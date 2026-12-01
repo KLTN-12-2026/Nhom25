@@ -35,6 +35,21 @@ public class ParticipantsController {
     private IMeetingRepo meetingService;
     @Autowired
     private MeetingRolesService meetingRoles;
+    @Autowired private org.example.meetingbe.repository.IParticipantsRepo history;
+
+    @GetMapping("/me")
+    public org.springframework.data.domain.Page<org.example.meetingbe.dto.MeetingHistoryEntry> mine(
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "5") int size,
+            @RequestParam(defaultValue = "") String search, Authentication auth) {
+        User actor = userService.findByUserName(authenticatedName(auth));
+        if (actor == null || Boolean.TRUE.equals(actor.getStatus()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        if (page < 0 || size < 1 || size > 100 || search.length() > 200)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tham số lịch sử không hợp lệ.");
+        return history.history(actor.getId(), search.trim(), PageRequest.of(page, size,
+                Sort.by(Sort.Order.desc("joinAt"), Sort.Order.desc("id"))))
+                .map(org.example.meetingbe.dto.MeetingHistoryEntry::from);
+    }
 
     private String authenticatedName(Authentication auth) {
         if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal()))
@@ -59,7 +74,7 @@ public class ParticipantsController {
     public ResponseEntity<Page<Participants>> getPageContactTrue(
             @RequestParam(name = "page",defaultValue = "0") int page,
             @RequestParam(name = "size",defaultValue = "5") int size,
-            @RequestParam(name = "sort",defaultValue = "join_at,asc") String[] sort, Authentication auth
+            @RequestParam(name = "sort",defaultValue = "joinAt,asc") String[] sort, Authentication auth
     ) {
         authenticatedName(auth);
         if (auth.getAuthorities().stream().noneMatch(a -> "ADMIN".equals(a.getAuthority())))

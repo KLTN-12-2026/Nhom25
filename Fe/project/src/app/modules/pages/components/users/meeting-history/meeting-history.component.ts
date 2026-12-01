@@ -19,7 +19,11 @@ export class MeetingHistoryComponent implements OnInit {
   currentPage = 0;
   totalPages = 0; totalElements = 0;
   pageSize = 5;
-  noRecord: any;
+  noRecord = false;
+  historyLoading = false;
+  historyError = '';
+  searchText = '';
+  private historyRequest = 0;
   userId: any
   lists: any[] = [];
   pageRange: number[] = [];
@@ -35,6 +39,7 @@ export class MeetingHistoryComponent implements OnInit {
   aiResult: MeetingAISummary | null = null;
   aiLoading = false;
   aiReading = false;
+  recordSaving = false;
   aiError = '';
   meetFile: any=null;
   private recorder: RecordRTC | null = null;
@@ -66,6 +71,7 @@ export class MeetingHistoryComponent implements OnInit {
     private toast: ToastrService,
     private userService: UserService,
     private summaries: MeetingSummariesService,
+    private storage: AngularFireStorage,
   ) {
     this.form = new FormGroup({
       joinAt: new FormControl(''),
@@ -82,12 +88,7 @@ export class MeetingHistoryComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.userService.getByUserName().subscribe(data => {
-      this.userId = data;
-      this.loadData(this.currentPage);
-    });
-
-
+    this.loadData(0);
   }
 
   getIdBlog(item) {
@@ -131,25 +132,41 @@ export class MeetingHistoryComponent implements OnInit {
 
   onFileSelected(event: any): void {
     const file: File = event.target.files[0];
+    if (file && (!/\.(mp3|wav|webm|ogg|flac|m4a|mp4)$/i.test(file.name)
+        || file.size === 0 || file.size > 14 * 1024 * 1024)) {
+      this.toast.error('Chọn bản ghi MP3/WAV/WEBM/OGG/FLAC/M4A/MP4 có dữ liệu, tối đa 14 MB.');
+      this.selectedFile = null;
+      event.target.value = ''; return;
+    }
     if (file) {
       this.selectedFile = file;
       this.meetFile = file.name;
     }
   }
 
-  onSubmit(): void {
-    console.log("RECORD:" + this.formRecord.value.recordUrl, this.formRecord.value.meetingId);
-    this.recordSer.addNewRecord(this.formRecord.value).subscribe((data: any) => {
-      this.toast.success("Đã up file record thành công");
-      window.location.reload();
-
-    })
-
-
+  async onSubmit(): Promise<void> {
+    if (!this.selectedFile || this.recordSaving) return;
+    this.recordSaving = true;
+    const meetingId = this.meetId;
+    const path = `meeting-recordings/${meetingId}/${Date.now()}-${encodeURIComponent(this.selectedFile.name)}`;
+    try {
+      await this.storage.upload(path, this.selectedFile);
+      const recordUrl = await this.storage.ref(path).getDownloadURL().toPromise();
+      await this.recordSer.addNewRecord({ meetingId, recordUrl }).toPromise();
+      if (this.meetId === meetingId) { this.meetFile = recordUrl; this.selectedFile = null; }
+      this.toast.success('Đã lưu bản ghi thành công.');
+    } catch (_) {
+      this.toast.error('Không lưu được bản ghi. Hãy kiểm tra kết nối và quyền Firebase Storage.');
+    } finally { this.recordSaving = false; }
   }
 
 
   downloadFile() {
+    if (this.selectedFile) {
+      const url = URL.createObjectURL(this.selectedFile);
+      const link = document.createElement('a'); link.href = url; link.download = this.selectedFile.name;
+      link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); return;
+    }
     if (this.meetFile) {
       const link = document.createElement('a');
       link.href = this.meetFile;
@@ -193,17 +210,30 @@ export class MeetingHistoryComponent implements OnInit {
 
 
   loadData(page: number): void {
-    this.service.getAllByUserId(this.userId.id, page, this.pageSize).subscribe((response: any) => {
-      this.lists = response.content;
-      this.currentPage = response.pageable.pageNumber;
+    const request = ++this.historyRequest;
+    this.historyLoading = true;
+    this.historyError = '';
+    this.service.getMyHistory(page, this.pageSize, this.searchText.trim()).subscribe((response: any) => {
+      if (request !== this.historyRequest) return;
+      this.historyLoading = false;
+      this.lists = response.content || [];
+      this.currentPage = response.number != null ? response.number : page;
       this.totalPages = response.totalPages;
+      this.totalElements = response.totalElements;
       this.pages = this.totalPages > 1;
       this.countPageCanShow();
       this.noRecord = this.lists.length === 0;
     }, error => {
-      this.noRecord = error.status === 404;
+      if (request !== this.historyRequest) return;
+      this.historyLoading = false;
+      this.noRecord = false;
+      this.historyError = error.status === 401 ? 'Phiên đăng nhập hết hạn. Vui lòng đăng nhập lại.'
+        : error.status === 403 ? 'Tài khoản không có quyền xem lịch sử.'
+        : error.error?.message || 'Không tải được lịch sử cuộc họp. Hãy kiểm tra kết nối và thử lại.';
       this.lists = [];
       this.pageRange = [];
+      this.totalElements = this.totalPages = 0;
+      this.pages = false;
     });
   }
 

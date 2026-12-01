@@ -9,8 +9,14 @@
       <h3 class="title"><strong>LỊCH SỬ CUỘC HỌP</strong></h3>
 
       <!-- Ô tìm kiếm -->
-      <div class="search-bar">
-        <input type="text" class="search-input" placeholder="Tìm kiếm cuộc họp...">
+      <form class="search-bar" (ngSubmit)="loadData(0)">
+        <input type="search" name="historySearch" class="search-input" placeholder="Tìm theo tiêu đề hoặc mã phòng..."
+          [(ngModel)]="searchText" maxlength="200" aria-label="Tìm kiếm lịch sử cuộc họp">
+        <button type="submit" class="btn-view" [disabled]="historyLoading">Tìm kiếm</button>
+      </form>
+      <p *ngIf="historyLoading" role="status">Đang tải lịch sử cuộc họp…</p>
+      <div *ngIf="historyError" class="alert alert-danger" role="alert">
+        {{ historyError }} <button type="button" (click)="loadData(currentPage)">Thử lại</button>
       </div>
 
       <!-- Bảng hiển thị cuộc họp -->
@@ -27,20 +33,20 @@
           </thead>
           <tbody>
             <tr *ngFor="let item of lists; index as i">
-              <td>{{i+1}}</td>
+              <td>{{currentPage * pageSize + i + 1}}</td>
               <td>{{item.meeting.title}}</td>
               <td>{{item.joinAt | date: 'short'}}</td>
               <td>{{item.leftAt | date: 'short'}}</td>
-              <td><button (click)="getIdBlog(item)" class="btn-view" data-bs-toggle="modal" data-bs-target="#xem">Chi
+              <td><span *ngIf="item.removed">Đã bị đưa ra khỏi phòng</span><button *ngIf="!item.removed" (click)="getIdBlog(item)" class="btn-view" data-bs-toggle="modal" data-bs-target="#xem">Chi
                   tiết</button></td>
             </tr>
             <!-- Thêm dòng khác tùy ý -->
-          </tbody>
-          <tr *ngIf="noRecord === 0">
-            <td colspan="19">
-              <h5 style="padding: 20px 10px;" class="text-center validate-msg-color">Không có bài viết nào</h5>
+          <tr *ngIf="noRecord && !historyLoading && !historyError">
+            <td colspan="5">
+              <h5 style="padding: 20px 10px;" class="text-center validate-msg-color">Không có cuộc họp phù hợp.</h5>
             </td>
           </tr>
+          </tbody>
         </table>
         <div class="pagination" *ngIf="pages">
           <button class="pagination-btn" (click)="previousPage()" [disabled]="currentPage === 0">Trước</button>
@@ -161,9 +167,8 @@
               <button type="button" class="dropdown-item" (click)="downloadMeetingText('txt')">Notepad (.txt)</button>
             </div>
           </div>
-          <button type="submit" class="btn btn-danger d-flex align-items-center gap-2" [disabled]="!selectedFile"
-            data-bs-dismiss="modal">
-            <i class="bi bi-upload"></i> Lưu bản ghi
+          <button type="submit" class="btn btn-danger d-flex align-items-center gap-2" [disabled]="!selectedFile || recordSaving">
+            <i class="bi bi-upload"></i> {{ recordSaving ? 'Đang lưu…' : 'Lưu bản ghi' }}
           </button>
         </div>
       </form>

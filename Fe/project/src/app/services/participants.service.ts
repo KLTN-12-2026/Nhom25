@@ -7,6 +7,11 @@ import { JwtService } from './jwt.service';
   providedIn: 'root'
 })
 export class ParticipantsService {
+  getMyHistory(page: number, size: number, search: string = '') {
+    return this.http.get<any>(this.API_CONTACT + '/me', {
+      headers: this.jwt.generateHeader(), params: { page: String(page), size: String(size), search }
+    });
+  }
   private API_CONTACT = '/api/participants'
   constructor(private http: HttpClient, private jwt: JwtService) { }
   addParticipant(userName: string, meetingCode: string) {
@@ -21,7 +26,7 @@ export class ParticipantsService {
 
   getAllByUserId(userId: any, page: number, pageSize: number): Observable<Participants[]> {
     const list = `${this.API_CONTACT}/getAllByUserId?userId=${userId}&page=${page}&size=${pageSize}`;
-    return this.http.get<Participants[]>(list)
+    return this.http.get<Participants[]>(list, { headers: this.jwt.generateHeader() })
   }
 
 }
