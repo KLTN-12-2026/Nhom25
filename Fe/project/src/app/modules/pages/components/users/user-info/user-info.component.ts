@@ -51,12 +51,12 @@ export class UserInfoComponent implements OnInit {
       });
     });
 
-    const script = this.renderer.createElement('script');
-    script.src = 'assets/js/imgFireBase.js';
-    this.renderer.appendChild(document.body, script);
   }
 
   edit() {
+    if (!this.userForm || this.userForm.invalid || this.isLoading) {
+      this.userForm?.markAllAsTouched(); return;
+    }
     const updatedUser = this.userForm.value;
     const userId = this.user.id;
 
@@ -64,14 +64,12 @@ export class UserInfoComponent implements OnInit {
         const nameImg = this.getCurrentDateTime() + this.selectedImage.name;
         const fileRef = this.storage.ref(nameImg);
         this.isLoading = true;
-        this.storage.upload(nameImg, this.selectedImage).snapshotChanges().pipe(
-          finalize(() => {
+        this.storage.upload(nameImg, this.selectedImage).then(() => {
             fileRef.getDownloadURL().subscribe((url) => {
               updatedUser.avatar = url;
               this.updateUser(userId, updatedUser);
-            });
-          })
-        ).subscribe();
+            }, () => this.avatarUploadFailed());
+        }).catch(() => this.avatarUploadFailed());
       } else {
         this.isLoading = true;
         if (JSON.stringify(updatedUser) === JSON.stringify(this.user)) {
@@ -81,6 +79,10 @@ export class UserInfoComponent implements OnInit {
         }
         this.updateUser(userId, updatedUser);
       }
+  }
+  private avatarUploadFailed() {
+    this.isLoading = false;
+    this.toast.error('Không tải được ảnh lên Firebase Storage. Vui lòng thử lại.');
   }
 
   private updateUser(userId: number, updatedUser: any) {
@@ -102,6 +104,11 @@ export class UserInfoComponent implements OnInit {
 
   showPreview(event: any) {
     this.selectedImage = event.target.files[0];
+    if (!this.selectedImage) return;
+    if (!/^image\/(png|jpeg|gif)$/.test(this.selectedImage.type) || this.selectedImage.size > 5 * 1024 * 1024) {
+      this.selectedImage = null; event.target.value = '';
+      this.toast.error('Chọn ảnh PNG/JPEG/GIF tối đa 5 MB.'); return;
+    }
     const reader = new FileReader();
     reader.readAsDataURL(this.selectedImage);
     reader.onload = (e: any) => {

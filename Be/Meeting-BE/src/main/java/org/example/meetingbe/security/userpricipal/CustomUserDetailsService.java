@@ -22,6 +22,8 @@ public class CustomUserDetailsService implements UserDetailsService {
         if (user == null) {
             throw new UsernameNotFoundException("User not found");
         }
+        if (Boolean.TRUE.equals(user.getStatus()))
+            throw new org.springframework.security.authentication.DisabledException("Tài khoản đã bị khóa.");
         Login login = new Login(user.getId(), user.getUserName(), user.getPassword(), user.getRoles());
         return UserPrinciple.create(login);
     }

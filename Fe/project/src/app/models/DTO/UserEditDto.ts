@@ -1,7 +1,7 @@
 export interface UserEditDto {
     id?: number;
     email?: string;
-    firstName?: Boolean;
+    firstName?: string;
     lastName?: string;
     userName?: string;
     isVip?: Boolean;

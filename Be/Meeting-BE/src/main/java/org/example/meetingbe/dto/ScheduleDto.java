@@ -3,10 +3,14 @@ package org.example.meetingbe.dto;
 import java.time.LocalDateTime;
 
 public class ScheduleDto {
+    @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Email
     private String email;
+    @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 50)
     private String title;
+    @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Future
     private LocalDateTime createAt;
     private String userName;
+    public ScheduleDto() {}
 
     public ScheduleDto(String email, String title, LocalDateTime createAt, String userName) {
         this.email = email;

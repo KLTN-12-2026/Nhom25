@@ -41,8 +41,8 @@ public class ContactService implements IContactService {
 
     @Override
     public Contact updateContact(Long id) {
-        Contact contact = icontactRepo.findById(id).get();
-        contact.setStatus(!contact.getStatus());
+        Contact contact = icontactRepo.findById(id).orElseThrow(() -> new EntityNotFoundException("Contact not found"));
+        contact.setStatus(!Boolean.TRUE.equals(contact.getStatus()));
         icontactRepo.save(contact);
         return contact;
     }

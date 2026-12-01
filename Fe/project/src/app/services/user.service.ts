@@ -53,7 +53,8 @@ export class UserService {
 
   getByUserName(): Observable<UserEditDto> {
     let name = this.jwtService.getName();
-    return this.httpClient.get(this.API_URL + 'getByUserName/' + name);
+    return this.httpClient.get(this.API_URL + 'getByUserName/' + encodeURIComponent(name),
+      { headers: this.jwtService.generateHeader() });
   }
 
   editUser(id: number, userForm: any): Observable<UserEditDto> {

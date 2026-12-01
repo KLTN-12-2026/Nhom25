@@ -96,9 +96,11 @@ export class NavigationComponent implements OnInit, OnDestroy {
   setupNavi(): boolean {
     const roleData = localStorage.getItem('Role_Key');
     if (!roleData) return false;
-    const roles = JSON.parse(roleData);
+    let roles: any;
+    try { roles = JSON.parse(roleData); } catch (_) { return false; }
+    if (!Array.isArray(roles)) return false;
     for (let role of roles) {
-      if (role.authority === 'ADMIN') {
+      if (role && (role === 'ADMIN' || role.authority === 'ADMIN')) {
         return true;
       }
     }

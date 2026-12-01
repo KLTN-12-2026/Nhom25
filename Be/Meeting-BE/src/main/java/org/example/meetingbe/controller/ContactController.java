@@ -23,9 +23,14 @@ public class ContactController {
     private IContactService icontactService;
     @Autowired
     private ContactService contactService;
+    @Autowired private org.example.meetingbe.security.AccountAccess access;
 
     @PostMapping("/addNewContact")
-    public ResponseEntity<Contact> addNewContact(@RequestBody @Valid ContactDto contact) {
+    public ResponseEntity<Contact> addNewContact(@RequestBody @Valid ContactDto contact,
+            org.springframework.security.core.Authentication auth) {
+        contact.setId(null); contact.setStatus(false);
+        contact.setUser(auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())
+                ? access.current(auth) : null);
         Contact saveContact = icontactService.addNewContact(contact);
         return new ResponseEntity<>(saveContact, HttpStatus.CREATED);
     }
@@ -80,6 +85,6 @@ public class ContactController {
 
     @GetMapping("/getContactById/{id}")
     public ResponseEntity<?> getContactById(@PathVariable("id")Long id) {
-        return ResponseEntity.ok(contactService.getById(id));
+        return contactService.getById(id).map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.notFound().build());
     }
 }

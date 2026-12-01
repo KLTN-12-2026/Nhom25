@@ -71,18 +71,11 @@ export class LoginComponent implements OnInit {
 
 
   loginSubmit() {
+    if (this.isLoading) return;
     this.isLoading = true;
     this.userService.login(this.formLogin.value).subscribe( {
       next: (res) =>{
-        if (res.token != undefined) {
-          this.jwtService.setToken(res.token);
-          this.jwtService.setRoles(res.roles);
-          this.jwtService.setName(res.name);
-          this.jwtService.setDate(res.createdTime);
-          this.isLoading = false;
-          this.toast.success("Đăng nhập thành công");
-          this.router.navigateByUrl("/pages/components/home-main");
-        }
+        this.finishLogin(res);
       },
       error: (err) =>{
         this.isLoading = false;
@@ -95,21 +88,46 @@ export class LoginComponent implements OnInit {
   }
 
   handleGoogleLogin(idToken: string): void {
+    if (this.isLoading) return;
+    this.isLoading = true;
     this.http.post('/api/user/google', { idToken }).subscribe({
       next: (res: any) => {
-        this.jwtService.setToken(res.token);
-        this.jwtService.setRoles(res.roles);
-        this.jwtService.setName(res.name);
-        this.jwtService.setDate(res.createdTime);
-        this.ngZone.run(() => {
-          this.router.navigate(['/pages/components/home-main']);
-        });
+        this.finishLogin(res);
       },
       error: err => {
         const errorMessage = err.error?.message || 'Đăng nhập Google thất bại. Vui lòng thử lại.';
         this.ngZone.run(() => {
+          this.isLoading = false;
           this.toast.error(errorMessage);
         });
+      }
+    });
+  }
+
+  private finishLogin(res: any): void {
+    this.ngZone.run(async () => {
+      try {
+        if (!res || typeof res.token !== 'string' || !res.token.trim() || !res.name
+            || !Array.isArray(res.roles) || !res.roles.some(role =>
+              ['ADMIN', 'USER'].includes(typeof role === 'string' ? role : role?.authority))) {
+          this.toast.error('Máy chủ trả về thông tin đăng nhập không hợp lệ.');
+          return;
+        }
+        this.jwtService.setToken(res.token.trim());
+        this.jwtService.setRoles(res.roles);
+        this.jwtService.setName(res.name);
+        this.jwtService.setDate(res.createdTime);
+        if (!this.jwtService.verifyToken()) {
+          this.toast.error('Token vừa nhận không hợp lệ hoặc đã hết hạn. Vui lòng kiểm tra thời gian trên máy và backend.');
+          return;
+        }
+        const navigated = await this.router.navigateByUrl('/pages/components/home-main');
+        if (navigated) this.toast.success('Đăng nhập thành công');
+        else this.toast.error('Chưa chuyển được đến trang chủ. Vui lòng thử lại.');
+      } catch (_) {
+        this.toast.error('Không hoàn tất được đăng nhập. Vui lòng thử lại.');
+      } finally {
+        this.isLoading = false;
       }
     });
   }

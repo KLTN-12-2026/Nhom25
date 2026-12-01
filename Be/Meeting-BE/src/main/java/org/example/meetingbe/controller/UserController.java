@@ -71,9 +71,10 @@ public class UserController {
     private IUserRepo userRepo;
     @Autowired
     private MailRegister mailRegister;
+    @Autowired private org.example.meetingbe.security.AccountAccess access;
 
     @PostMapping("/register")
-    public ResponseEntity<?> register(@RequestBody Register register) throws MessagingException {
+    public ResponseEntity<?> register(@jakarta.validation.Valid @RequestBody Register register) throws MessagingException {
         if (userService.exitsByUsername(register.getUserName()) || userService.exitsByEmail(register.getEmail())) {
             return new ResponseEntity<>(new ResponseMessage("Tài khoản hoặc Email đã tồn tại"), HttpStatus.CONFLICT);
         }
@@ -95,7 +96,7 @@ public class UserController {
             UserPrinciple userPrinciple = (UserPrinciple) authentication.getPrincipal();
             LocalDateTime time = LocalDateTime.now();
             return new ResponseEntity<>(new JwtResponse(token, userPrinciple.getUsername(), userPrinciple.getAuthorities(), time), HttpStatus.OK);
-        } catch (org.springframework.security.authentication.BadCredentialsException e) {
+        } catch (org.springframework.security.core.AuthenticationException e) {
             return new ResponseEntity<>(new ResponseMessage("Tài khoản hoặc mật khẩu không đúng"), HttpStatus.UNAUTHORIZED);
         } catch (Exception e) {
             logger.error("Login processing failed", e);
@@ -107,6 +108,7 @@ public class UserController {
     @PostMapping("/google")
     public ResponseEntity<?> loginOrRegisterWithGoogle(@RequestBody Map<String, String> body) {
         String idTokenString = body.get("idToken");
+        if (idTokenString == null || idTokenString.isBlank()) return ResponseEntity.badRequest().body(new ResponseMessage("Thiếu thông tin đăng nhập Google."));
 
         GoogleIdToken idToken = verifyGoogleToken(idTokenString);
         if (idToken == null) {
@@ -147,6 +149,8 @@ public class UserController {
             }
         }
         Optional<User> userAfterSave = userService.findByEmail(email);
+        if (Boolean.TRUE.equals(user.getStatus())) return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(new ResponseMessage("Tài khoản đã bị khóa."));
         try {
             UserPrinciple userPrinciple = new UserPrinciple(user);
             Authentication authentication = new UsernamePasswordAuthenticationToken(userPrinciple, null, userPrinciple.getAuthorities());
@@ -193,7 +197,8 @@ public class UserController {
 
     // Lấy thông tin người dùng theo ID
     @GetMapping("/")
-    public User getUserById(@RequestParam Long id) {
+    public User getUserById(@RequestParam Long id, Authentication auth) {
+        access.own(auth, id);
         return userService.getUserById(id);
     }
 
@@ -236,7 +241,8 @@ public class UserController {
     }
 
     @GetMapping("/getByUserName/{userName}")
-    public ResponseEntity<?> getProfile(@PathVariable("userName") String userName) {
+    public ResponseEntity<?> getProfile(@PathVariable("userName") String userName, Authentication auth) {
+        access.own(auth, userName);
         if (userService.getByUsername(userName) == null) {
             return new ResponseEntity(new ResponseMessage("Find not found user"), HttpStatus.NOT_FOUND);
         }
@@ -244,7 +250,8 @@ public class UserController {
     }
 
     @PutMapping("/updateProfile/{id}")
-    public ResponseEntity<?> updateProfile(@PathVariable("id") Long id, @RequestBody UserEditTO userDto) {
+    public ResponseEntity<?> updateProfile(@PathVariable("id") Long id, @jakarta.validation.Valid @RequestBody UserEditTO userDto, Authentication auth) {
+        access.own(auth, id);
         userService.updateProfile(id, userDto);
         return new ResponseEntity<>(new ResponseMessage("Update success"), HttpStatus.OK);
     }
@@ -326,7 +333,8 @@ public class UserController {
     public ResponseEntity<?> resetPassword(@RequestBody Map<String, String> request) {
         String email = request.get("email");
         String password = request.get("password");
-        if (email == null || email.isBlank() || password == null || password.length() < 8) {
+        if (email == null || email.isBlank() || password == null || password.length() < 8
+                || password.length() > 64 || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
             return ResponseEntity.badRequest().body(new ResponseMessage("Email và mật khẩu tối thiểu 8 ký tự là bắt buộc"));
         }
         try {

@@ -6,6 +6,7 @@ import java.time.LocalDate;
 
 public class ContactDto {
     private Long id;
+    @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 4000)
     private String content;
     private LocalDate dateSend =LocalDate.now();
     private Boolean status;

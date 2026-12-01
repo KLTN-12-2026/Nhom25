@@ -7,6 +7,7 @@ import { JwtService } from 'src/app/services/jwt.service';
 import { MeetingService } from 'src/app/services/meeting.service';
 import { ScheduleService } from 'src/app/services/schedule.service';
 import { UserService } from 'src/app/services/user.service';
+import { finalize, switchMap } from 'rxjs/operators';
 
 @Component({
   selector: 'app-home-main',
@@ -16,6 +17,7 @@ import { UserService } from 'src/app/services/user.service';
 export class HomeMainComponent {
   meetingCode: string = '';
   hostId: any
+  creating = false;
   scheduleForm: FormGroup;
   creatingForm: FormGroup
   scheduleDto: ScheduleDto = null;
@@ -56,8 +58,12 @@ export class HomeMainComponent {
 
   private handleCreateError(error: any) {
     if (error.status === 401) {
-      this.toastr.error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
-      this.userSer.logout();
+      if (!this.jwtService.verifyToken()) {
+        this.toastr.error('Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.');
+        this.userSer.logout();
+      } else {
+        this.toastr.error('Máy chủ từ chối xác thực khi tạo phòng. Phiên trên trình duyệt chưa hết hạn; hãy đăng nhập lại nếu lỗi tiếp diễn.');
+      }
       return;
     }
     this.toastr.error(error.error?.message || error.error?.detail || error.error?.reason ||
@@ -65,6 +71,7 @@ export class HomeMainComponent {
   }
 
   createRoom() {
+  if (this.creating) return;
   if (!this.jwtService.verifyToken()) {
     this.handleCreateError({status: 401});
     return;
@@ -74,16 +81,21 @@ export class HomeMainComponent {
     this.toastr.error('Vui lòng nhập tiêu đề cuộc họp.');
     return;
   }
-  this.userSer.getByUserName().subscribe((user) => {
-    this.hostId = user.id;
-    const title = this.creatingForm.get('title')?.value;
-
-    this.meetingService.createRoom(this.hostId, title).subscribe((meeting) => {
-      this.router.navigate([`pages/components/meeting-room/${meeting.code}`]);
-    }, (error) => {
-      this.handleCreateError(error);
-    });
-  }, error => this.handleCreateError(error));
+  const token = this.jwtService.getToken();
+  const title = this.creatingForm.get('title').value.trim();
+  this.creating = true;
+  this.userSer.getByUserName().pipe(
+    switchMap(user => {
+      this.hostId = user.id;
+      return this.meetingService.createRoom(user.id, title);
+    }),
+    finalize(() => this.creating = false)
+  ).subscribe(meeting => {
+    this.router.navigate([`/pages/components/meeting-room/${meeting.code}`]);
+  }, error => {
+    // A late response from an older session must not clear a newer login.
+    if (this.jwtService.getToken() === token) this.handleCreateError(error);
+  });
 }
 
 

@@ -16,7 +16,9 @@ export class AuthInterceptor implements HttpInterceptor {
 
   intercept(request: HttpRequest<unknown>, next: HttpHandler): Observable<HttpEvent<any>> {
     const token = this.jwtService.getToken();
-    if (!request.headers.has('Authorization')) {
+    const url = new URL(request.url, window.location.origin);
+    const ownApi = url.origin === window.location.origin && /^\/api(?:\/|$)/.test(url.pathname);
+    if (ownApi && token && !request.headers.has('Authorization')) {
       request = request.clone({
         setHeaders: {
           Authorization: `Bearer ${token}`

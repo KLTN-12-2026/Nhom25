@@ -11,12 +11,14 @@ import java.util.Map;
 @RequestMapping("/api/client/streak")
 @CrossOrigin("*")
 public class StreakClientController {
+    @Autowired private org.example.meetingbe.security.AccountAccess access;
 
     @Autowired
     private StreakClientService streakClientService;
 
     @PostMapping("/checkin/{userName}")
-    public ResponseEntity<?> dailyCheckin(@PathVariable String userName) {
+    public ResponseEntity<?> dailyCheckin(@PathVariable String userName, org.springframework.security.core.Authentication auth) {
+        access.own(auth, userName);
         try {
             return ResponseEntity.ok(streakClientService.dailyCheckin(userName));
         } catch (RuntimeException e) {

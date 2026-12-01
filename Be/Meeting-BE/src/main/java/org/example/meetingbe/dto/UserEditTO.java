@@ -9,6 +9,7 @@ import java.util.Set;
 public class UserEditTO {
 
     private Long id;
+    @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Email @jakarta.validation.constraints.Size(max = 50)
     private String email;
     private String firstName;
     private String lastName;

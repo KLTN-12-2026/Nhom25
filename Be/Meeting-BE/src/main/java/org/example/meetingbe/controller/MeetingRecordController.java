@@ -27,7 +27,7 @@ public class MeetingRecordController {
     }
 
     @PostMapping("/")
-    public MeetingRecording addNewRecord(@RequestBody MeetingRecordingDto meetingRecording,
+    public MeetingRecording addNewRecord(@jakarta.validation.Valid @RequestBody MeetingRecordingDto meetingRecording,
             org.springframework.security.core.Authentication auth){
         access.require(meetingRecording.getMeetingId(), auth);
         return meetingRecordingService.addOrUpdateMeetingRecord(meetingRecording);

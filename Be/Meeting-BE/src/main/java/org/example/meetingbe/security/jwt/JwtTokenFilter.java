@@ -39,7 +39,8 @@ public class JwtTokenFilter extends OncePerRequestFilter {
             }
         }
         catch (Exception e){
-            logger.error("Can't set user authorization -> Message: {}",e);
+            SecurityContextHolder.clearContext();
+            logger.debug("Request authentication rejected: {}", e.getClass().getSimpleName());
         }
         filterChain.doFilter(request,response);
     }

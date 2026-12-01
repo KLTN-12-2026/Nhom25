@@ -16,8 +16,10 @@ public class ScheduleController {
     @Autowired
     private IScheduleService scheduleService;
     @PostMapping("/submit")
-    public ResponseEntity<?> submitSchedule(@RequestBody ScheduleDto schedule) throws MessagingException {
-        scheduleService.addNewSchedule(schedule,schedule.getUserName());
+    public ResponseEntity<?> submitSchedule(@jakarta.validation.Valid @RequestBody ScheduleDto schedule,
+            org.springframework.security.core.Authentication auth) throws MessagingException {
+        schedule.setUserName(auth.getName());
+        scheduleService.addNewSchedule(schedule, auth.getName());
         return ResponseEntity.ok(new ResponseMessage("Tạo lịch hẹn thành công"));
     }
 }

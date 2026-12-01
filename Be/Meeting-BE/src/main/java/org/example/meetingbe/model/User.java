@@ -17,6 +17,7 @@ public class User {
     @Column(columnDefinition = "varchar(50)")
     private String email;
     @Column(columnDefinition = "varchar(255)")
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
     private String password;
     @Column(columnDefinition = "varchar(50)")
     private String firstName;

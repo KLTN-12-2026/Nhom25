@@ -52,9 +52,21 @@ public class WebSecurityConfig {
                 .exceptionHandling().authenticationEntryPoint(jwtEntryPoint).and()
                 .sessionManagement().sessionCreationPolicy(SessionCreationPolicy.STATELESS).and()
                 .authorizeRequests()
-                .requestMatchers("/api/meetings/**", "/api/rewards/**").authenticated()
-                .requestMatchers("/signaling", "/signaling/**").permitAll()
-                .requestMatchers("api/user/login", "api/user/register","api/**", "api/user/google","api/user/count","api/page","api/updateContact","api/payment/revenue/getByYear").permitAll();
+                .requestMatchers(org.springframework.http.HttpMethod.POST,
+                        "/api/user/login", "/api/user/register", "/api/user/google", "/api/user/forgot-password",
+                        "/api/user/verify-otp", "/api/page/addNewContact").permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.PUT, "/api/user/resetPassword").permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/payment/vnpay-payment").permitAll()
+                .requestMatchers("/signaling", "/signaling/**", "/ws", "/ws/**", "/error").permitAll()
+                .requestMatchers("/api/admin/**", "/api/page/**",
+                        "/api/user/delete", "/api/user/count", "/api/user/count/**", "/api/user/vip",
+                        "/api/user/normal", "/api/user/years", "/api/user/monthly-registrations/**",
+                        "/api/user/getByYear", "/api/user/getPageUser", "/api/user/getUserStatusTrue",
+                        "/api/user/getUserStatusFalse", "/api/payment/revenue", "/api/payment/revenue/**",
+                        "/api/payment/countSuccessful", "/api/payment/years").hasAuthority("ADMIN")
+                .requestMatchers(org.springframework.http.HttpMethod.PUT, "/api/user/").hasAuthority("ADMIN")
+                .requestMatchers("/api/**").authenticated()
+                .anyRequest().denyAll();
         http.authenticationProvider(authenticationProvider());
         http.addFilterBefore(jwtTokenFilter(), UsernamePasswordAuthenticationFilter.class);
         return http.build();

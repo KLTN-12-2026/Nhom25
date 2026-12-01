@@ -21,6 +21,8 @@ public class ScheduleService implements IScheduleService {
     private MailRegister mailRegister;
     @Autowired
     private IMeetingService meetingService;
+    @org.springframework.beans.factory.annotation.Value("${PUBLIC_APP_URL:http://localhost:4200}")
+    private String publicUrl;
     @Override
     public Schedule addNewSchedule(ScheduleDto schedule, String userName) throws MessagingException {
         User user = userRepo.findByUserName(userName);
@@ -29,7 +31,7 @@ public class ScheduleService implements IScheduleService {
         newSchedule.setScheduleTime(schedule.getCreateAt());
         newSchedule.setUser(user);
         String roomCode = meetingService.createRoomSchedule(user.getId(), schedule);
-        String roomLink = "http://localhost:4200/pages/components/meeting-room/" + roomCode;
+        String roomLink = publicUrl.replaceAll("/+$", "") + "/pages/components/meeting-room/" + roomCode;
         mailRegister.sendSchedule(schedule.getEmail(), schedule.getTitle(), schedule.getCreateAt(), roomLink);
         return scheduleRepo.save(newSchedule);
     }

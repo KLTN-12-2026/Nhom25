@@ -21,11 +21,12 @@ export class WebsocketService {
 
   connect (username:string){
 
-    const socket = new SockJS('/ws');  // Initialize the SockJS WebSocket connection to the server
+    if (this.stompClient) this.stompClient.deactivate();
 
     // Configure the STOMP client with connection details
     this.stompClient = new Client({
-      webSocketFactory: () => socket,  // Use SockJS as the WebSocket factory
+      connectHeaders: { Authorization: 'Bearer ' + localStorage.getItem('Token_Key') },
+      webSocketFactory: () => new SockJS('/ws'),
       reconnectDelay: 5000,  // Reconnect delay if connection is lost
       debug: (str) => console.log(str)  // Log STOMP debug messages for troubleshooting
     });

@@ -33,7 +33,10 @@ public class UserService implements IUserService {
     @Autowired
     private PasswordEncoder passwordEncoder;
     @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void register(Register register) throws MessagingException {
+        if (register.getPassword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "Mật khẩu quá dài.");
         Set<Role> role = roleRepo.findByRoleName("USER");
         User user = new User("local", false, register.getUserName(), passwordEncoder.encode(register.getPassword()),register.getEmail(), role, "https://scr.vn/wp-content/uploads/2020/07/Avatar-Facebook-trắng.jpg");
         userRepo.save(user);
@@ -69,13 +72,18 @@ public class UserService implements IUserService {
 
     @Override
     public User getUserById(Long userId) {
-        return userRepo.findById(userId).get();
+        return userRepo.findById(userId).orElseThrow(() -> new EntityNotFoundException("User not found"));
     }
 
     @Override
     public User updateUser(Long id, UserDto updatedUser) {
         if (userRepo.existsById(id)) {
-            return userRepo.save(dtoToObject(updatedUser));
+            User current = getUserById(id);
+            User changed = dtoToObject(updatedUser);
+            changed.setId(id);
+            changed.setPassword(updatedUser.getPassword() == null || updatedUser.getPassword().isBlank()
+                    ? current.getPassword() : passwordEncoder.encode(updatedUser.getPassword()));
+            return userRepo.save(changed);
         } else {
             throw new EntityNotFoundException("User with id " + id + " not found");
         }
@@ -153,6 +161,7 @@ public class UserService implements IUserService {
     @Override
     public UserEditTO getByUsername(String username) {
         User user = userRepo.findByUserName(username);
+        if (user == null) throw new EntityNotFoundException("User not found");
         UserEditTO userDto = new UserEditTO();
         userDto.setId(user.getId());
         userDto.setEmail(user.getEmail());
@@ -186,12 +195,14 @@ public class UserService implements IUserService {
     public User updateProfile(Long id,UserEditTO userEditTO) {
         if (userRepo.existsById(id)) {
             User user = userRepo.findById(id).get();
-            user.setId(userEditTO.getId());
+            if (userRepo.findByEmail(userEditTO.getEmail()).filter(other -> !other.getId().equals(id)).isPresent())
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT, "Email đã được sử dụng.");
+            if ("google".equals(user.getProvider()) && !user.getEmail().equals(userEditTO.getEmail()))
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "Không đổi email đăng nhập Google qua hồ sơ.");
             user.setEmail(userEditTO.getEmail());
             user.setFirstName(userEditTO.getFirstName());
             user.setLastName(userEditTO.getLastName());
-            user.setUserName(userEditTO.getUserName());
-            user.setVip(userEditTO.getVip());
+            // Identity, privileges and the database ID are not editable profile fields.
             user.setAvatar(userEditTO.getAvatar());
             user.setPhone(userEditTO.getPhone());
             user.setAddress(userEditTO.getAddress());

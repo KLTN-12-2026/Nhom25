@@ -30,7 +30,9 @@ public class MeetingController {
         if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal()))
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập.");
         Long hostId = users.findByUserName(auth.getName()).getId();
-        String title = request.get("title").toString();
+        if (!(request.get("title") instanceof String value) || value.isBlank() || value.trim().length() > 50)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tiêu đề cuộc họp cần từ 1 đến 50 ký tự.");
+        String title = value.trim();
         return meetingService.createRoom(hostId, title);
     }
 

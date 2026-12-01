@@ -32,7 +32,7 @@ public class MeetingService implements IMeetingService {
     @Autowired
     private IUserRepo userRepo;
 
-    private final Map<String, MeetingDto> meetings = new HashMap<>();
+    private final Map<String, MeetingDto> meetings = new java.util.concurrent.ConcurrentHashMap<>();
     @Override
     public MeetingDto createRoom(Long hostId, String title) {
         Meeting meeting = new Meeting();
