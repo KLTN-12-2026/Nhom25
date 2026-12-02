@@ -196,12 +196,11 @@
           [attr.aria-pressed]="focusedTileId === 'self'"><i class="fas fa-expand" aria-hidden="true"></i></button>
         <video autoplay playsinline id="localVideo" muted></video>
         <div class="hand-badge" *ngIf="isHandRaised" title="Đang giơ tay">✋</div>
-        <div class="video-overlay" *ngIf="!videoEnabled || !micEnabled" [class.camera-off]="!videoEnabled">
+        <div class="video-overlay camera-off" *ngIf="!videoEnabled">
           <ng-container *ngIf="!videoEnabled"
             [ngTemplateOutlet]="cameraAvatar" [ngTemplateOutletContext]="{ $implicit: participantId }"></ng-container>
-          <i class="fas fa-microphone-slash" *ngIf="!micEnabled" aria-label="Đã tắt micro"></i>
         </div>
-        <div class="video-label">Bạn (Camera) <strong>{{ roleLabel(participantId) }}</strong></div>
+        <div class="video-label">Bạn (Camera) <strong>{{ roleLabel(participantId) }}</strong><span *ngIf="!micEnabled" class="muted-badge" title="Đã tắt micro" role="img" aria-label="Đã tắt micro"><i class="fas fa-microphone-slash" aria-hidden="true"></i></span></div>
       </div>
       <!-- Local Screen (if sharing) -->
       <div class="video-container screen-tile" *ngIf="isScreenSharing" [class.tile-hidden]="!tileVisible('screen')"
@@ -223,12 +222,11 @@
           {{ mediaStates.get(peer.id) }}
           <button type="button" (click)="retryPeer(peer.id)" aria-label="Thử kết nối lại video">Thử lại</button>
         </div>
-        <div class="video-overlay" *ngIf="!peer.videoEnabled || !peer.micEnabled" [class.camera-off]="!peer.videoEnabled">
+        <div class="video-overlay camera-off" *ngIf="!peer.videoEnabled">
           <ng-container *ngIf="!peer.videoEnabled"
             [ngTemplateOutlet]="cameraAvatar" [ngTemplateOutletContext]="{ $implicit: peer.id }"></ng-container>
-          <i class="fas fa-microphone-slash" *ngIf="!peer.micEnabled" aria-label="Đã tắt micro"></i>
         </div>
-        <div class="video-label">{{ peer.id }} <strong>{{ roleLabel(peer.id) }}</strong></div>
+        <div class="video-label">{{ peer.id }} <strong>{{ roleLabel(peer.id) }}</strong><span *ngIf="!peer.micEnabled" class="muted-badge" title="Đã tắt micro" role="img" aria-label="Đã tắt micro"><i class="fas fa-microphone-slash" aria-hidden="true"></i></span></div>
       </div>
     </div>
       <div *ngIf="galleryPageCount > 1 && !focusedTileId" class="gallery-pagination" aria-label="Trang video">
