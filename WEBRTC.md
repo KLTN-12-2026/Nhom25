@@ -67,6 +67,8 @@ Nguồn cấu hình: [WebRTC TURN](https://webrtc.org/getting-started/turn-serve
 
 Camera/micro mặc định tắt. Trong phòng chờ, người dùng có thể bật xem trước, thử mức âm và chọn thiết bị; stream này chỉ chạy cục bộ, chưa được gửi qua WebRTC. Host hoặc người đã được duyệt bấm **Vào cuộc họp**; người gửi yêu cầu tham gia sẽ kết nối khi được duyệt. Chỉ khi backend cấp vé hợp lệ mới mở kết nối phòng. Stream xem trước được tái sử dụng; hủy, bị từ chối, hết hạn hoặc rời trang sẽ dừng thiết bị.
 
+Khi bật camera sau lúc vào phòng, track nhận từ transceiver có thể không có `RTCTrackEvent.streams[0]`. Frontend phải gom `event.track` vào stream riêng cho từng kết nối và gắn stream đó vào video; không bỏ qua track streamless. Khi track unmute, gọi phát lại video. Nếu trình duyệt chặn autoplay có âm thanh, giao diện báo người dùng tương tác với trang. Tắt micro chỉ đổi huy hiệu cạnh tên, không phủ nền tối lên camera.
+
 Bảng thành viên có tìm kiếm tên không dấu, ưu tiên người giơ tay, trạng thái camera/micro và menu theo quyền. Dấu `?` nghĩa là chưa nhận trạng thái thiết bị. Host/Co-Host gửi `REQUEST_VIDEO` qua API quản lý hiện có; backend kiểm tra quyền và gửi đến đúng người nhận. Camera chỉ bật khi người nhận chọn đồng ý. Thành viên thường không được điều khiển người khác; Co-Host không điều khiển Host. Khởi động lại backend và tải lại frontend sau khi cập nhật.
 
 Kiểm tra thực tế: chọn thiết bị khi đang chờ, hủy lúc trình duyệt đang hỏi quyền, vào phòng khi tắt cả hai thiết bị rồi bật lại, gửi/đồng ý/bỏ qua yêu cầu bật camera, thử quyền trên ba tài khoản. Chức năng tắt micro tất cả và tắt micro khi vào phòng chưa nằm trong đợt này.

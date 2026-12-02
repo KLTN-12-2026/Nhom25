@@ -7,6 +7,7 @@ import { JwtService } from 'src/app/services/jwt.service';
 import { MeetingNoteEntry, MeetingService } from 'src/app/services/meeting.service';
 import { MeetingRolesDto, MeetingRoleCommand, MeetingMediaState } from 'src/app/models/DTO/MeetingRolesDto';
 import { LobbyMedia } from './lobby-media';
+import { RemoteMedia } from './remote-media';
 import { ToastrService } from 'ngx-toastr';
 import { ParticipantsService } from 'src/app/services/participants.service';
 import { MeetingAiService } from 'src/app/services/meeting-ai.service';
@@ -1429,55 +1430,33 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       });
     }
 
-    peerConnection.ontrack = (e) => {
-      if (this.disconnectedPeers.has(peerId)) {
-        console.log(`Ignoring ontrack event for disconnected peer: ${peerId}`);
-        return;
-      }
-
-      this.syncRecordingAudio();
-      if (e.streams && e.streams[0]) {
-        const remoteStream = e.streams[0];
-        let videoElement = document.getElementById(`peerVideo-${peerId}`) as HTMLVideoElement;
-
-        if (!videoElement) {
-          console.log('Creating video element for peer:', peerId);
-          if (!this.peers.some(peer => peer.id === peerId)) {
-            this.peers = [...this.peers, { id: peerId, videoEnabled: true, micEnabled: true }];
-            this.cdr.detectChanges();
-          }
-          setTimeout(() => {
-            videoElement = document.getElementById(`peerVideo-${peerId}`) as HTMLVideoElement;
-            if (videoElement && !this.disconnectedPeers.has(peerId)) {
-              if (videoElement.srcObject !== remoteStream) {
-                videoElement.srcObject = remoteStream;
-                videoElement.play().catch((err) => {
-                  console.error('Error playing video for peer:', peerId, err);
-                  if (err.name === 'NotAllowedError') {
-                    this.errorMessage = 'Vui lòng tương tác với trang (nhấp chuột) để phát video.';
-                    this.cdr.detectChanges();
-                  }
-                });
-                console.log('Assigned stream to video element for peer:', peerId);
-              }
-            } else {
-              console.error('Video element not found or peer disconnected for peer:', peerId);
-            }
-          }, 500);
-        } else if (videoElement.srcObject !== remoteStream && !this.disconnectedPeers.has(peerId)) {
-          videoElement.srcObject = remoteStream;
-          videoElement.play().catch((err) => {
-            console.error('Error playing video for peer:', peerId, err);
-            if (err.name === 'NotAllowedError') {
-              this.errorMessage = 'Vui lòng tương tác với trang (nhấp chuột) để phát video.';
-              this.cdr.detectChanges();
-            }
-          });
-          console.log('Assigned stream to existing video element for peer:', peerId);
+    const remoteMedia = new RemoteMedia();
+    const bindRemoteVideo = () => {
+      if (this.leaving || this.disconnectedPeers.has(peerId)
+          || this.peerConnections.get(peerId) !== peerConnection) return;
+      const video = document.getElementById(`peerVideo-${peerId}`) as HTMLVideoElement;
+      if (!video) return;
+      if (video.srcObject !== remoteMedia.stream) video.srcObject = remoteMedia.stream;
+      void video.play().catch(err => {
+        if (this.leaving || this.peerConnections.get(peerId) !== peerConnection) return;
+        if (err.name === 'NotAllowedError') {
+          this.errorMessage = 'Vui lòng tương tác với trang (nhấp chuột) để phát video.';
+          this.cdr.detectChanges();
         }
-      } else {
-        console.warn('No remote stream received for peer:', peerId);
-      }
+      });
+      this.syncRecordingAudio();
+    };
+    peerConnection.ontrack = event => {
+      if (this.leaving || this.disconnectedPeers.has(peerId)
+          || this.peerConnections.get(peerId) !== peerConnection) return;
+      remoteMedia.receive(event);
+      this.ensurePeerTile(peerId);
+      this.cdr.detectChanges();
+      // Reserved sendrecv transceivers can deliver tracks without event.streams.
+      // The track unmutes when the remote camera starts sending real frames.
+      if (event.track) event.track.onunmute = bindRemoteVideo;
+      bindRemoteVideo();
+      setTimeout(bindRemoteVideo, 500);
     };
 
     peerConnection.onicecandidate = (e) => {
