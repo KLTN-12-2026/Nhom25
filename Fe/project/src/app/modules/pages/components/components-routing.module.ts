@@ -1,3 +1,4 @@
+import { AccountPasswordComponent } from './users/account-password/account-password.component';
 import { NgModule } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, Routes } from '@angular/router';
@@ -25,6 +26,7 @@ const routes: Routes = [
   {
     path: '', component: ComponentsComponent,
     children: [
+      { path: 'account-password', component: AccountPasswordComponent, canActivate: [AuthGuardService], data: { roles: ['ADMIN', 'USER'] } },
       { path: 'home-main', component: HomeMainComponent, canActivate: [AuthGuardService], data: { roles: ['ADMIN', 'USER'] } },
       { path: 'user-streak', redirectTo: 'rewards', pathMatch: 'full' },
       { path: 'rewards', component: UserStreakComponent, canActivate: [AuthGuardService], data: { roles: ['ADMIN', 'USER'] } },

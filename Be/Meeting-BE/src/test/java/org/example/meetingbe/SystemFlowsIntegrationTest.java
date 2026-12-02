@@ -102,6 +102,57 @@ class SystemFlowsIntegrationTest {
         assertEquals(400, call("POST", "/api/user/google", null, Map.of()).statusCode());
         verify(mail).sendEmailRegister(name + "@example.test", name);
     }
+
+    @Test void adminAndUserChangePasswordWithOtpAndRevokeExistingSessions() throws Exception {
+        String base = "/api/user/change-password";
+        assertEquals(401, call("POST", base + "/otp", null, Map.of(
+                "currentPassword", "Test12345", "newPassword", "Changed pass123!", "confirmPassword", "Changed pass123!")).statusCode());
+        for (User actor : List.of(member, admin)) {
+            String oldToken = token(actor);
+            java.util.concurrent.atomic.AtomicReference<String> otp = new java.util.concurrent.atomic.AtomicReference<>();
+            doAnswer(invocation -> { otp.set(invocation.getArgument(1)); return null; })
+                    .when(mail).sendPasswordChangeOtp(eq(actor.getEmail()), anyString());
+            var form = Map.of("currentPassword", "Test12345", "newPassword", "Changed pass123!", "confirmPassword", "Changed pass123!");
+            JsonNode sent = body(callWithToken("POST", base + "/otp", oldToken, form), 200);
+            assertTrue(otp.get().matches("[0-9]{6}"));
+            assertEquals(429, callWithToken("POST", base + "/resend", oldToken, Map.of("requestId", sent.path("requestId").asText())).statusCode());
+            var confirm = Map.of("requestId", sent.path("requestId").asText(), "otp", otp.get());
+            assertEquals(200, callWithToken("POST", base + "/confirm", oldToken, confirm).statusCode());
+            assertFalse(jwt.validateToken(oldToken));
+            assertEquals(401, callWithToken("POST", base + "/confirm", oldToken, confirm).statusCode());
+            User saved = users.findById(actor.getId()).orElseThrow();
+            assertTrue(passwords.matches("Changed pass123!", saved.getPassword()));
+            assertFalse(passwords.matches("Test12345", saved.getPassword()));
+            assertEquals(1, saved.getTokenVersion());
+            assertEquals(401, call("POST", "/api/user/login", null, Map.of("userName", actor.getUserName(), "password", "Test12345")).statusCode());
+            JsonNode login = body(call("POST", "/api/user/login", null, Map.of("userName", actor.getUserName(), "password", "Changed pass123!")), 200);
+            assertTrue(jwt.validateToken(login.path("token").asText()));
+        }
+    }
+
+    HttpResponse<String> callWithToken(String method, String path, String token, Object payload) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .timeout(Duration.ofSeconds(60)).header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + token)
+                .method(method, HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test void forgotPasswordOtpRemainsSeparateAndRevokesOldSessions() throws Exception {
+        String old = token(member);
+        java.util.concurrent.atomic.AtomicReference<String> otp = new java.util.concurrent.atomic.AtomicReference<>();
+        doAnswer(invocation -> { otp.set(invocation.getArgument(1)); return null; })
+                .when(mail).sendOtp(eq(member.getEmail()), anyString());
+        assertEquals(200, call("POST", "/api/user/forgot-password?email=" + member.getEmail(), null, Map.of()).statusCode());
+        assertTrue(otp.get().matches("[0-9]{4}"));
+        assertEquals(400, callWithToken("POST", "/api/user/change-password/confirm", old,
+                Map.of("requestId", "unrelated", "otp", otp.get())).statusCode());
+        JsonNode verified = body(call("POST", "/api/user/verify-otp", null,
+                Map.of("email", member.getEmail(), "otp", otp.get())), 200);
+        assertEquals(200, call("PUT", "/api/user/resetPassword", null, Map.of(
+                "email", member.getEmail(), "password", "Forgot123!", "resetToken", verified.path("resetToken").asText())).statusCode());
+        assertFalse(jwt.validateToken(old));
+        assertTrue(passwords.matches("Forgot123!", users.findById(member.getId()).orElseThrow().getPassword()));
+    }
     @Test void blockedAccountCannotLoginOrUseOldJwt() throws Exception {
         String old = token(member); member.setStatus(true); users.saveAndFlush(member);
         assertEquals(401, call("POST", "/api/user/login", null, Map.of("userName", member.getUserName(), "password", "Test12345")).statusCode());

@@ -41,6 +41,14 @@ class StompAuthenticationTest {
         a.setNativeHeader("Authorization", "Bearer bad");
         assertThrows(AccessDeniedException.class, () -> interceptor.preSend(MessageBuilder.createMessage(new byte[0], a.getMessageHeaders()), null));
     }
+    @Test void revokedTokenCannotSendAfterAuthenticatedConnect() throws Exception {
+        StompHeaderAccessor a = StompHeaderAccessor.create(StompCommand.SEND); a.setLeaveMutable(true);
+        a.setSessionAttributes(new java.util.HashMap<>(java.util.Map.of("authenticatedJwt", "good")));
+        a.setUser(() -> "alice");
+        assertDoesNotThrow(() -> interceptor.preSend(MessageBuilder.createMessage(new byte[0], a.getMessageHeaders()), null));
+        when(jwt.validateToken("good")).thenReturn(false);
+        assertThrows(AccessDeniedException.class, () -> interceptor.preSend(MessageBuilder.createMessage(new byte[0], a.getMessageHeaders()), null));
+    }
     @Test void publicChatCannotForgeSenderOrSendEmptyContent() {
         var controller = new ChatMessageController();
         var reply = controller.sendMessage(new ChatMessageController.PublicMessage("admin", " hello ", "CHAT"), () -> "alice");

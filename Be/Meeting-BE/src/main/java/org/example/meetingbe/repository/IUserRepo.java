@@ -17,6 +17,12 @@ import java.util.Optional;
 @Transactional
 @Repository
 public interface IUserRepo extends JpaRepository<User, Long> {
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update User u set u.password = :newHash, u.tokenVersion = u.tokenVersion + 1 "
+            + "where u.id = :id and u.password = :oldHash and u.tokenVersion = :version and u.email = :email "
+            + "and (u.status is null or u.status = false) and (u.provider is null or u.provider <> 'google')")
+    int changePasswordIfUnchanged(@Param("id") Long id, @Param("oldHash") String oldHash,
+            @Param("newHash") String newHash, @Param("version") long version, @Param("email") String email);
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.id = :id")
     Optional<User> lockRewardUser(@Param("id") Long id);

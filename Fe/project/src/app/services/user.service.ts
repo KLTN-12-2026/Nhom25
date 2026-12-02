@@ -14,6 +14,15 @@ import { User } from '../models/User';
   providedIn: 'root'
 })
 export class UserService {
+  requestPasswordChange(body: { currentPassword: string; newPassword: string; confirmPassword: string }): Observable<any> {
+    return this.httpClient.post(this.API_URL + 'change-password/otp', body, { headers: this.jwtService.generateHeader() });
+  }
+  resendPasswordChange(requestId: string): Observable<any> {
+    return this.httpClient.post(this.API_URL + 'change-password/resend', { requestId }, { headers: this.jwtService.generateHeader() });
+  }
+  confirmPasswordChange(requestId: string, otp: string): Observable<any> {
+    return this.httpClient.post(this.API_URL + 'change-password/confirm', { requestId, otp }, { headers: this.jwtService.generateHeader() });
+  }
   private API_URL = '/api/user/';
 
 

@@ -11,6 +11,12 @@ import java.util.Set;
 
 @Entity
 public class User {
+    @Column(nullable = false)
+    @ColumnDefault("0")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private long tokenVersion;
+    public long getTokenVersion() { return tokenVersion; }
+    public void setTokenVersion(long value) { tokenVersion = value; }
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

@@ -6,6 +6,7 @@
         <i class="fas fa-arrow-left"></i> Quay lại
       </button>
       <h3 class="profile-title"><strong>THÔNG TIN CÁ NHÂN</strong></h3>
+      <a class="btn btn-outline-danger mb-3" routerLink="/pages/components/account-password">Bảo mật — Đổi mật khẩu</a>
       <div class="profile-content">
 
         <form [formGroup]="userForm" (ngSubmit)="edit()" *ngIf="user">

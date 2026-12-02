@@ -29,6 +29,16 @@ public class WebSocketHandler extends TextWebSocketHandler {
     private final ChatMessageService chat;
     private final MeetingAdmissionService admission;
     private final Map<String, WebSocketSession> unauthenticated = new ConcurrentHashMap<>();
+    @Scheduled(fixedDelay = 5000)
+    public void expireRevokedSessions() {
+        for (var connection : sessions.all()) {
+            try {
+                Object token = connection.socket().getAttributes().get("meetingToken");
+                if (token instanceof String value && jwt.validateToken(value)) continue;
+                reject(connection.socket(), "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+            } catch (Exception ignored) { }
+        }
+    }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession socket) {

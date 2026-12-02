@@ -81,6 +81,8 @@ public class UserService implements IUserService {
             User current = getUserById(id);
             User changed = dtoToObject(updatedUser);
             changed.setId(id);
+            changed.setTokenVersion(current.getTokenVersion() +
+                    (updatedUser.getPassword() == null || updatedUser.getPassword().isBlank() ? 0 : 1));
             changed.setPassword(updatedUser.getPassword() == null || updatedUser.getPassword().isBlank()
                     ? current.getPassword() : passwordEncoder.encode(updatedUser.getPassword()));
             return userRepo.save(changed);
@@ -188,6 +190,7 @@ public class UserService implements IUserService {
         User user = userRepo.findByEmail(email)
                 .orElseThrow(() -> new EntityNotFoundException("User not found"));
         user.setPassword(passwordEncoder.encode(password));
+        user.setTokenVersion(user.getTokenVersion() + 1);
         return userRepo.save(user);
     }
 

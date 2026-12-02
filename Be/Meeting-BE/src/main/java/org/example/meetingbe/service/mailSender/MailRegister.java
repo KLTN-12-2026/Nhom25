@@ -18,6 +18,15 @@ import java.time.LocalDateTime;
 
 @Component
 public class MailRegister {
+    public void sendPasswordChangeOtp(String email, String otp) {
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setTo(email);
+        message.setSubject("DTU MEET - OTP đổi mật khẩu");
+        message.setText("Mã xác thực đổi mật khẩu của bạn là: " + otp
+                + "\nMã có hiệu lực 5 phút và chỉ dùng một lần. Không chia sẻ mã với người khác."
+                + "\nNếu bạn không yêu cầu đổi mật khẩu, hãy kiểm tra bảo mật tài khoản.");
+        mailSender.send(message);
+    }
     @Autowired
     private JavaMailSender mailSender;
 

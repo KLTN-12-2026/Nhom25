@@ -1,3 +1,4 @@
+import { AccountPasswordComponent } from './users/account-password/account-password.component';
 import { NgModule } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ComponentsComponent } from './components.component';
@@ -26,6 +27,7 @@ import { MeetingParticipantsComponent } from './users/meeting-participants/meeti
 
 @NgModule({
   declarations: [
+    AccountPasswordComponent,
     MeetingParticipantsComponent,
     ComponentsComponent,
     UsersManagementComponent,
