@@ -24,6 +24,10 @@ Hệ thống hiện dùng mesh: 3 người tạo 3 cặp kết nối media độ
 
 ## Cấu hình Coturn thực tế
 
+Bộ cấu hình có thể tạo và triển khai nằm ở [`deploy/turn/README.md`](deploy/turn/README.md). Script PowerShell tạo secret/config cục bộ, không tự mở cổng hoặc khởi động server. Laptop public 4200 qua Dev Tunnels chưa phải máy chủ TURN có IP public.
+
+Trong phòng có mục chẩn đoán kết nối: phân biệt STUN-only, đã cấu hình TURN và lỗi tải cấu hình. **Kiểm tra TURN** chỉ kiểm tra cấp relay, không mở camera/micro và không tự xác nhận video hai chiều. Nhãn cạnh tên dùng candidate pair được chọn để phân biệt **Trực tiếp**/**Qua chuyển tiếp**; không hiển thị địa chỉ IP hay credential. Yêu cầu phục hồi từ peer được bên tạo offer xử lý kể cả khi phía mình vẫn báo connected; thao tác Thử lại được chống bấm trùng và giữ giới hạn phục hồi tự động.
+
 Cần một máy chủ có IP public và đường truyền UDP/TCP, có thể dùng VPS Linux hoặc dịch vụ TURN tương thích Coturn REST. Chưa có máy chủ thì ứng dụng vẫn chạy STUN/direct, không bảo đảm kết nối qua mọi mạng. Không dùng hostname mẫu bên dưới như máy chủ thật.
 
 Trên VPS cài Coturn, tạo `/etc/turnserver.conf` theo mẫu:

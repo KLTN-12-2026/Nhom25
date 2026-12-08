@@ -9,6 +9,10 @@ export interface MeetingNoteEntry {
   id: number;
   content: string;
 }
+export interface MeetingIceConfig extends RTCConfiguration {
+  turnConfigured?: boolean;
+  credentialExpiresAt?: string;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -20,8 +24,8 @@ export class MeetingService {
 
   constructor(private http: HttpClient, private jwt: JwtService) { }
 
-  getIceConfig(): Observable<RTCConfiguration> {
-    return this.http.get<RTCConfiguration>(`${this.apiUrl}/meeting/ice-config`,
+  getIceConfig(): Observable<MeetingIceConfig> {
+    return this.http.get<MeetingIceConfig>(`${this.apiUrl}/meeting/ice-config`,
       { headers: this.jwt.generateHeader() }).pipe(timeout(5000));
   }
 

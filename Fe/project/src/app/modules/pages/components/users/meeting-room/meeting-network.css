@@ -1,0 +1,9 @@
+.network-panel { flex-shrink: 0; margin: 8px 20px 0; padding: 8px 12px; border: 1px solid #dce3ed; border-radius: 10px; background: #f6f8fc; color: #52617a; font-size: 12px; }
+.network-panel.network-warning { background: #fff8e9; border-color: #f0d69b; color: #805b16; }
+.network-panel summary { cursor: pointer; }
+.network-panel p { margin: 8px 0; line-height: 1.6; }
+.network-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.network-actions button { border: 1px solid #cbd5e1; padding: 6px 10px; border-radius: 7px; background: #fff; color: #344054; cursor: pointer; }
+.network-actions button:disabled { opacity: .5; cursor: default; }
+.video-label .route-badge { margin-left: 6px; font-size: 10px; color: #d8e4f4; }
+@media(max-width:700px) { .network-panel { margin: 6px 10px 0; font-size: 11px; } }

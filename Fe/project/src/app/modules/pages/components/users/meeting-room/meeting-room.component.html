@@ -81,6 +81,17 @@
     <button type="button" (click)="retryAdmissionConnection()">Thử kết nối lại</button>
   </div>
   <!-- Main Content -->
+  <details class="network-panel" [class.network-warning]="iceStatus === 'stun-only' || iceStatus === 'error'">
+    <summary>{{ iceStatusLabel }}</summary>
+    <p *ngIf="iceStatus === 'stun-only'">Một số mạng không cho phép camera kết nối trực tiếp. Public link website không thay thế máy chủ chuyển tiếp; cần Host cấu hình TURN để hỗ trợ các mạng này.</p>
+    <p *ngIf="iceStatus === 'configured'">Đã có cấu hình TURN từ backend, chưa có nghĩa mọi kết nối đều đi qua TURN. Nhãn cạnh tên cho biết đường truyền thực tế khi xác định được.</p>
+    <p *ngIf="iceConfigError" role="status">{{ iceConfigError }} Các kết nối đang có sẽ tiếp tục dùng cấu hình trước đó.</p>
+    <div class="network-actions">
+      <button type="button" [disabled]="iceRefreshing || turnProbeBusy" (click)="refreshIceConfiguration()">{{ iceRefreshing ? 'Đang tải…' : 'Tải lại cấu hình' }}</button>
+      <button type="button" [disabled]="iceRefreshing || turnProbeBusy" (click)="checkTurn()">{{ turnProbeBusy ? 'Đang kiểm tra…' : 'Kiểm tra TURN' }}</button>
+    </div>
+    <p *ngIf="turnProbeMessage" role="status">{{ turnProbeMessage }}</p>
+  </details>
   <section *ngIf="showSecurity && canReviewWaiting" class="meeting-security" aria-label="Phòng chờ và bảo mật">
     <div class="security-heading"><strong>Phòng chờ · {{ waitingPeople.length }} người</strong>
       <button type="button" (click)="showSecurity = false" aria-label="Đóng phòng chờ">×</button></div>
@@ -226,7 +237,7 @@
           <ng-container *ngIf="!peer.videoEnabled"
             [ngTemplateOutlet]="cameraAvatar" [ngTemplateOutletContext]="{ $implicit: peer.id }"></ng-container>
         </div>
-        <div class="video-label">{{ peer.id }} <strong>{{ roleLabel(peer.id) }}</strong><span *ngIf="!peer.micEnabled" class="muted-badge" title="Đã tắt micro" role="img" aria-label="Đã tắt micro"><i class="fas fa-microphone-slash" aria-hidden="true"></i></span></div>
+        <div class="video-label">{{ peer.id }} <strong>{{ roleLabel(peer.id) }}</strong><span *ngIf="!peer.micEnabled" class="muted-badge" title="Đã tắt micro" role="img" aria-label="Đã tắt micro"><i class="fas fa-microphone-slash" aria-hidden="true"></i></span><span class="route-badge" *ngIf="peerRoutes.get(peer.id) === 'relay'">Qua chuyển tiếp</span><span class="route-badge" *ngIf="peerRoutes.get(peer.id) === 'direct'">Trực tiếp</span></div>
       </div>
     </div>
       <div *ngIf="galleryPageCount > 1 && !focusedTileId" class="gallery-pagination" aria-label="Trang video">

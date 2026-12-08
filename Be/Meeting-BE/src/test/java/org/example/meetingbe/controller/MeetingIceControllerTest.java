@@ -18,6 +18,7 @@ class MeetingIceControllerTest {
         var response = new MeetingIceController("", "").config(auth);
         assertEquals("no-store", response.getHeaders().getCacheControl());
         assertEquals(1, ((List<?>) response.getBody().get("iceServers")).size());
+        assertEquals(false, response.getBody().get("turnConfigured"));
     }
     @Test void issuesExpiringCoturnCredentialsWithoutExposingSecret() throws Exception {
         String secret = "synthetic-secret";
@@ -30,9 +31,19 @@ class MeetingIceControllerTest {
         mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA1"));
         assertEquals(Base64.getEncoder().encodeToString(mac.doFinal(username.getBytes(StandardCharsets.UTF_8))), turn.get("credential"));
         assertFalse(response.getBody().toString().contains(secret));
+        assertEquals(true, response.getBody().get("turnConfigured"));
+        assertTrue(java.time.Instant.parse((String) response.getBody().get("credentialExpiresAt")).isAfter(java.time.Instant.now()));
     }
     @Test void partialOrInvalidConfigIsRejected() {
         assertThrows(ResponseStatusException.class, () -> new MeetingIceController("turn:relay", "").config(auth));
         assertThrows(ResponseStatusException.class, () -> new MeetingIceController("https://relay", "secret").config(auth));
+    }
+    @Test void rejectsEmptyHostsWhitespaceAndInvalidPorts() {
+        for (String url : List.of("turn:", "turn:relay.example:0", "turn:relay.example:65536", "turn:relay example", "turn:relay.example?transport=invalid"))
+            assertThrows(ResponseStatusException.class, () -> new MeetingIceController(url, "synthetic-secret").config(auth), url);
+    }
+    @Test void acceptsIpv6AndTcpTlsAddresses() throws Exception {
+        var response = new MeetingIceController("turn:[2001:db8::1]:3478?transport=udp,turns:relay.example:5349?transport=tcp", "synthetic-secret").config(auth);
+        assertEquals(true, response.getBody().get("turnConfigured"));
     }
 }

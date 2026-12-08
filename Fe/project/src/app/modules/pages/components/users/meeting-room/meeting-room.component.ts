@@ -8,6 +8,7 @@ import { MeetingNoteEntry, MeetingService } from 'src/app/services/meeting.servi
 import { MeetingRolesDto, MeetingRoleCommand, MeetingMediaState } from 'src/app/models/DTO/MeetingRolesDto';
 import { LobbyMedia } from './lobby-media';
 import { RemoteMedia } from './remote-media';
+import { hasTurnServer, MediaRoute, probeTurnAllocation, selectedMediaRoute } from './media-connectivity';
 import { ToastrService } from 'ngx-toastr';
 import { ParticipantsService } from 'src/app/services/participants.service';
 import { MeetingAiService } from 'src/app/services/meeting-ai.service';
@@ -31,9 +32,78 @@ export interface FloatingReaction {
 @Component({
   selector: 'app-meeting-room',
   templateUrl: './meeting-room.component.html',
-  styleUrls: ['./meeting-room.component.css', './meeting-room-features.css', './meeting-toolbar.css', './meeting-gallery.css', './meeting-prejoin.css']
+  styleUrls: ['./meeting-room.component.css', './meeting-room-features.css', './meeting-toolbar.css', './meeting-gallery.css', './meeting-prejoin.css', './meeting-network.css']
 })
 export class MeetingRoomComponent implements OnInit, OnDestroy {
+  iceStatus: 'loading' | 'stun-only' | 'configured' | 'error' = 'loading';
+  iceConfigError = '';
+  iceRefreshing = false;
+  turnProbeBusy = false;
+  turnProbeMessage = '';
+  peerRoutes = new Map<string, MediaRoute>();
+  private routeTimers = new Map<string, any>();
+  private retryingPeers = new Set<string>();
+  private iceRefreshJob: Promise<boolean> | null = null;
+  private turnProbeAbort: AbortController | null = null;
+
+  get iceStatusLabel(): string {
+    return this.iceStatus === 'loading' ? 'Đang tải cấu hình kết nối video…'
+      : this.iceStatus === 'configured' ? 'Đã cấu hình chuyển tiếp video (TURN)'
+      : this.iceStatus === 'stun-only' ? 'Chưa có máy chủ chuyển tiếp video (TURN)'
+      : 'Chưa tải được cấu hình kết nối video';
+  }
+  refreshIceConfiguration(): Promise<boolean> {
+    if (this.iceRefreshJob) return this.iceRefreshJob;
+    if (this.leaving) return Promise.resolve(false);
+    this.iceRefreshing = true;
+    this.iceRefreshJob = this.meetingService.getIceConfig().toPromise().then(config => {
+      if (this.leaving) return false;
+      if (!config || !Array.isArray(config.iceServers)) throw new Error('Invalid ICE configuration');
+      this.iceConfig = { iceServers: config.iceServers };
+      this.iceStatus = hasTurnServer(this.iceConfig) ? 'configured' : 'stun-only';
+      this.iceConfigError = '';
+      return true;
+    }).catch(err => {
+      if (!this.leaving) {
+        this.iceStatus = 'error';
+        this.iceConfigError = err.error?.message || 'Chưa tải được cấu hình từ backend'
+          + (typeof err.status === 'number' ? ` (HTTP ${err.status}).` : '.');
+      }
+      return false;
+    }).then(result => {
+      this.iceRefreshing = false; this.iceRefreshJob = null;
+      if (!this.leaving) this.cdr.detectChanges();
+      return result;
+    });
+    return this.iceRefreshJob;
+  }
+  async checkTurn(): Promise<void> {
+    if (this.turnProbeBusy || this.leaving) return;
+    this.turnProbeBusy = true; this.turnProbeMessage = 'Đang kiểm tra cấp địa chỉ chuyển tiếp, tối đa 12 giây…';
+    const abort = new AbortController(); this.turnProbeAbort = abort;
+    try {
+      if (!await this.refreshIceConfiguration()) { this.turnProbeMessage = 'Không kiểm tra được vì chưa tải được cấu hình.'; return; }
+      if (!hasTurnServer(this.iceConfig)) { this.turnProbeMessage = 'Backend chỉ cung cấp STUN. Cần cấu hình TURN trước khi kiểm tra.'; return; }
+      const available = await probeTurnAllocation(this.iceConfig, abort.signal);
+      if (!this.leaving) this.turnProbeMessage = available
+        ? 'Đã nhận được địa chỉ relay từ TURN trên máy này. Cần kiểm tra camera giữa các máy để xác nhận truyền video.'
+        : 'Chưa nhận được địa chỉ relay. Kiểm tra máy chủ TURN, thông tin xác thực và đường mạng.';
+    } catch (_) {
+      if (!this.leaving) this.turnProbeMessage = 'Trình duyệt chưa hoàn tất phép kiểm tra TURN. Hãy thử lại.';
+    } finally {
+      this.turnProbeBusy = false; if (this.turnProbeAbort === abort) this.turnProbeAbort = null;
+      if (!this.leaving) this.cdr.detectChanges();
+    }
+  }
+  private async updatePeerRoute(peerId: string, pc: RTCPeerConnection): Promise<void> {
+    if (typeof pc.getStats !== 'function') return;
+    try {
+      const stats = await pc.getStats();
+      if (!this.leaving && this.peerConnections.get(peerId) === pc && pc.connectionState === 'connected') {
+        this.peerRoutes.set(peerId, selectedMediaRoute(stats)); this.cdr.detectChanges();
+      }
+    } catch (_) { /* Route diagnostics must never interrupt media. */ }
+  }
   preview: LobbyMedia;
   joinRequested = false;
   showDeviceSettings = false;
@@ -961,11 +1031,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       if (!this.admitted) {
         this.admitted = true;
         this.cdr.detectChanges();
-        this.iceConfigReady = this.meetingService.getIceConfig().toPromise().then(config => {
-          this.iceConfig = config;
-        }).catch(() => {
-          this.toast.warning('Chưa tải được cấu hình chuyển tiếp video. Kết nối khác mạng có thể thất bại.');
-        });
+        this.iceConfigReady = this.refreshIceConfiguration().then(() => {});
         this.mediaReady = Promise.all([this.startWebRTC(), this.iceConfigReady]).then(() => {
           if (!this.leaving && !this.hasPromptedRecordOnJoin && !this.isRecording) {
             this.hasPromptedRecordOnJoin = true;
@@ -1093,7 +1159,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
           if (signal.type === 'new-participant') {
             if (this.participantId < peerId) await negotiation.offer();
           } else if (signal.type === 'request-offer') {
-            if (this.participantId < peerId) await this.recreatePeerConnection(peerId);
+            if (this.participantId < peerId) await this.recreatePeerConnection(peerId, true);
           } else {
             await negotiation.receive(signal);
           }
@@ -1330,6 +1396,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
 
   cleanupPeer(peerId: string) {
+    clearTimeout(this.routeTimers.get(peerId)); this.routeTimers.delete(peerId); this.peerRoutes.delete(peerId);
+    this.retryingPeers.delete(peerId);
     const media = { ...this.memberMedia }; delete media[peerId]; this.memberMedia = media;
     if (this.focusedTileId === 'peer:' + peerId) this.returnToGallery();
     this.disconnectedPeers.add(peerId);
@@ -1379,15 +1447,19 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
 
   async retryPeer(peerId: string): Promise<void> {
-    await this.iceConfigReady;
-    try { this.iceConfig = await this.meetingService.getIceConfig().toPromise(); }
-    catch { this.toast.warning('Chưa tải lại được cấu hình TURN. Đang thử với cấu hình hiện tại.'); }
-    const pc = this.peerConnections.get(peerId);
-    if (!pc || this.leaving) return;
-    clearTimeout(this.recoveryTimers.get(peerId));
-    this.recoveryTimers.delete(peerId);
-    this.recoveryAttempts.set(peerId, 0);
-    this.scheduleRecovery(peerId, pc, 0);
+    if (this.retryingPeers.has(peerId) || this.leaving) return;
+    this.retryingPeers.add(peerId);
+    try {
+      await this.iceConfigReady;
+      const pc = this.peerConnections.get(peerId);
+      if (!pc || this.leaving) return;
+      clearTimeout(this.recoveryTimers.get(peerId)); this.recoveryTimers.delete(peerId);
+      this.recoveryAttempts.set(peerId, 0);
+      this.mediaStates.set(peerId, 'Đang thử kết nối lại video…');
+      await this.recreatePeerConnection(peerId, true);
+      if (pc.connectionState === 'connected') this.mediaStates.delete(peerId);
+      this.scheduleRecovery(peerId, pc, 12000);
+    } finally { this.retryingPeers.delete(peerId); if (!this.leaving) this.cdr.detectChanges(); }
   }
 
   createPeerConnection(peerId: string): RTCPeerConnection {
@@ -1481,6 +1553,9 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       console.info('WebRTC peer state', peerId, peerConnection.connectionState,
         peerConnection.iceConnectionState, peerConnection.signalingState);
       if (peerConnection.connectionState === 'connected') {
+        clearTimeout(this.routeTimers.get(peerId));
+        void this.updatePeerRoute(peerId, peerConnection);
+        this.routeTimers.set(peerId, setTimeout(() => this.updatePeerRoute(peerId, peerConnection), 1000));
         clearTimeout(this.recoveryTimers.get(peerId));
         this.recoveryTimers.delete(peerId);
         this.recoveryAttempts.delete(peerId);
@@ -1488,8 +1563,10 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     this.mediaStates.delete(peerId);
         this.sendStatusUpdate();
       } else if (peerConnection.connectionState === 'failed' || peerConnection.iceConnectionState === 'failed') {
+        this.peerRoutes.delete(peerId);
         this.scheduleRecovery(peerId, peerConnection, 1000);
       } else if (peerConnection.connectionState === 'disconnected' || peerConnection.iceConnectionState === 'disconnected') {
+        this.peerRoutes.delete(peerId);
         this.scheduleRecovery(peerId, peerConnection, 8000);
       }
       this.cdr.detectChanges();
@@ -1502,15 +1579,14 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     return peerConnection;
   }
 
-  async recreatePeerConnection(peerId: string) {
+  async recreatePeerConnection(peerId: string, force = false) {
     if (this.leaving || this.disconnectedPeers.has(peerId)) return;
     const pc = this.peerConnections.get(peerId);
     if (!pc) return;
     // Refresh expiring TURN credentials before recovery, including long meetings.
-    try { this.iceConfig = await this.meetingService.getIceConfig().toPromise(); }
-    catch { /* A temporary config API failure must not block a direct ICE restart. */ }
+    await this.refreshIceConfiguration();
     if (this.leaving || this.peerConnections.get(peerId) !== pc) return;
-    if (pc.connectionState === 'connected' && pc.iceConnectionState === 'connected') return;
+    if (!force && pc.connectionState === 'connected' && pc.iceConnectionState === 'connected') return;
     pc.setConfiguration(this.iceConfig);
     // One deterministic offerer per pair prevents simultaneous recovery loops.
     if (this.participantId < peerId) await this.negotiations.get(peerId)?.offer(true);
@@ -1753,6 +1829,9 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
   private cleanupRoom(): void {
     this.leaving = true;
+    this.turnProbeAbort?.abort(); this.turnProbeAbort = null;
+    this.routeTimers.forEach(timer => clearTimeout(timer)); this.routeTimers.clear(); this.peerRoutes.clear();
+    this.retryingPeers.clear();
     this.preview.destroy();
     this.memberMedia = {};
     this.galleryStageObserver?.disconnect();

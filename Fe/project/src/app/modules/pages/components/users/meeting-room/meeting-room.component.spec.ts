@@ -1,4 +1,4 @@
-import { of, throwError } from 'rxjs';
+import { of, throwError, Subject } from 'rxjs';
 import { fakeAsync, tick, flushMicrotasks } from '@angular/core/testing';
 import { MeetingRoomComponent } from './meeting-room.component';
 
@@ -152,6 +152,34 @@ describe('MeetingRoomComponent member flow', () => {
     (component as any).negotiations.set('zoe', { offer, stop: () => {} });
     await component.recreatePeerConnection('zoe');
     expect(offer).toHaveBeenCalledWith(true);
+  });
+  it('coalesces ICE configuration refresh and preserves the previous config on failure', async () => {
+    await component.refreshIceConfiguration();
+    const response = new Subject<any>(); service.getIceConfig.and.returnValue(response);
+    const first = component.refreshIceConfiguration(), second = component.refreshIceConfiguration();
+    expect(first).toBe(second);
+    const servers = [{ urls: 'turn:relay.example', username: 'test', credential: 'synthetic' }];
+    response.next({ iceServers: servers, turnConfigured: true }); response.complete();
+    expect(await first).toBe(true); expect(component.iceStatus).toBe('configured');
+    expect((component as any).iceConfig).toEqual({ iceServers: servers });
+    service.getIceConfig.and.returnValue(throwError({ status: 503 }));
+    expect(await component.refreshIceConfiguration()).toBe(false);
+    expect(component.iceStatus).toBe('error');
+    expect((component as any).iceConfig.iceServers).toBe(servers);
+  });
+  it('honors a recovery request even when the elected offerer still reports connected', async () => {
+    const pc: any = { connectionState: 'connected', iceConnectionState: 'connected', setConfiguration: jasmine.createSpy('configure'), close: () => {} };
+    const offer = jasmine.createSpy('offer').and.returnValue(Promise.resolve());
+    component.peerConnections.set('zoe', pc);
+    (component as any).negotiations.set('zoe', { offer, stop: () => {} });
+    await component.recreatePeerConnection('zoe', true);
+    expect(offer).toHaveBeenCalledWith(true); expect(pc.setConfiguration).toHaveBeenCalled();
+  });
+  it('deduplicates repeated manual retry clicks', async () => {
+    component.peerConnections.set('zoe', { connectionState: 'connected', iceConnectionState: 'connected', close: () => {} } as any);
+    const retry = spyOn(component, 'recreatePeerConnection').and.returnValue(Promise.resolve());
+    await Promise.all([component.retryPeer('zoe'), component.retryPeer('zoe')]);
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a disconnected member tile and retries at most three times', fakeAsync(() => {
