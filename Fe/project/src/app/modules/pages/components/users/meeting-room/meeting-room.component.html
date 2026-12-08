@@ -131,14 +131,14 @@
   <div class="record-prompt-banner" *ngIf="showRecordStartPrompt" role="dialog" aria-label="Xác nhận ghi hình cuộc họp">
     <div class="record-prompt-text">
       <i class="fas fa-record-vinyl text-red"></i>
-      <span>Bạn có muốn <b>ghi hình cuộc họp</b> này để lấy video tóm tắt AI không?</span>
+      <span>Bạn có muốn <b>ghi hình cuộc họp</b> này không?</span>
     </div>
     <div class="record-prompt-actions">
       <button type="button" class="btn-accept-record" (click)="acceptAutoRecord()">
-        <i class="fas fa-circle"></i> Ghi hình ngay
+        <i class="fas fa-circle" aria-hidden="true"></i> Có
       </button>
       <button type="button" class="btn-decline-record" (click)="declineAutoRecord()">
-        Không cần
+        Không
       </button>
     </div>
   </div>
