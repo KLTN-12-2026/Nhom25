@@ -10,6 +10,10 @@ Admin/User mở menu tài khoản → **Đổi mật khẩu**, hoặc **Thông t
 
 Tài khoản Google nhận hướng dẫn đổi mật khẩu tại Google. Thay đổi email/password/tokenVersion trong lúc chờ sẽ làm challenge không dùng được. Không gửi email thật trong kiểm thử.
 
+## Tài khoản bị khóa
+
+`User.status = true` có nghĩa là tài khoản bị khóa. Đặt lại mật khẩu bằng OTP không tự mở khóa tài khoản; cần thao tác mở khóa của Admin trong quản lý người dùng. Đăng nhập đúng mật khẩu của tài khoản khóa trả HTTP 403 và hướng dẫn liên hệ Admin; sai mật khẩu vẫn trả thông báo chung HTTP 401, không tiết lộ trạng thái khóa. JWT cũ của tài khoản khóa luôn bị từ chối.
+
 ## Cấu hình và vận hành
 
 - Khởi động lại backend/frontend sau cập nhật. Cần SMTP của backend hoạt động như luồng quên mật khẩu.

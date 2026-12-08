@@ -155,10 +155,23 @@ class SystemFlowsIntegrationTest {
     }
     @Test void blockedAccountCannotLoginOrUseOldJwt() throws Exception {
         String old = token(member); member.setStatus(true); users.saveAndFlush(member);
-        assertEquals(401, call("POST", "/api/user/login", null, Map.of("userName", member.getUserName(), "password", "Test12345")).statusCode());
+        JsonNode locked = body(call("POST", "/api/user/login", null, Map.of("userName", member.getUserName(), "password", "Test12345")), 403);
+        assertTrue(locked.path("message").asText().contains("đã bị khóa"));
+        assertEquals(403, call("POST", "/api/user/login", null, Map.of("userName", member.getEmail(), "password", "Test12345")).statusCode());
+        JsonNode incorrect = body(call("POST", "/api/user/login", null, Map.of("userName", member.getUserName(), "password", "wrong")), 401);
+        assertEquals("Tài khoản hoặc mật khẩu không đúng", incorrect.path("message").asText());
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/participants/me"))
                 .header("Authorization", "Bearer " + old).GET().build();
         assertEquals(401, http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+        // Password recovery changes credentials, but must never unlock a blocked account.
+        java.util.concurrent.atomic.AtomicReference<String> otp = new java.util.concurrent.atomic.AtomicReference<>();
+        doAnswer(invocation -> { otp.set(invocation.getArgument(1)); return null; }).when(mail).sendOtp(eq(member.getEmail()), anyString());
+        assertEquals(200, call("POST", "/api/user/forgot-password?email=" + member.getEmail(), null, Map.of()).statusCode());
+        JsonNode verified = body(call("POST", "/api/user/verify-otp", null, Map.of("email", member.getEmail(), "otp", otp.get())), 200);
+        assertEquals(200, call("PUT", "/api/user/resetPassword", null, Map.of("email", member.getEmail(), "password", "Recovery123!", "resetToken", verified.path("resetToken").asText())).statusCode());
+        assertTrue(users.findById(member.getId()).orElseThrow().getStatus());
+        assertEquals(403, call("POST", "/api/user/login", null, Map.of("userName", member.getUserName(), "password", "Recovery123!")).statusCode());
+        assertEquals(401, call("POST", "/api/user/login", null, Map.of("userName", member.getUserName(), "password", "Test12345")).statusCode());
     }
     @Test void historyReadsDatabaseScopesOwnerAndContainsNoAccountSecrets() throws Exception {
         assertEquals(400, call("POST", "/api/meetings", member, Map.of()).statusCode());

@@ -72,6 +72,7 @@ public class UserController {
     @Autowired
     private MailRegister mailRegister;
     @Autowired private org.example.meetingbe.security.AccountAccess access;
+    @Autowired private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     @PostMapping("/register")
     public ResponseEntity<?> register(@jakarta.validation.Valid @RequestBody Register register) throws MessagingException {
@@ -97,12 +98,31 @@ public class UserController {
             LocalDateTime time = LocalDateTime.now();
             return new ResponseEntity<>(new JwtResponse(token, userPrinciple.getUsername(), userPrinciple.getAuthorities(), time), HttpStatus.OK);
         } catch (org.springframework.security.core.AuthenticationException e) {
+            // Reveal the locked state only after verifying the password. Otherwise
+            // this endpoint would disclose account status to unauthenticated callers.
+            User account = null;
+            if (disabledFailure(e)) {
+                account = userRepo.findByUserName(login.getUserName().trim());
+                if (account == null) account = userRepo.findByEmail(login.getUserName().trim()).orElse(null);
+            }
+            if (account != null && Boolean.TRUE.equals(account.getStatus())
+                    && login.getPassword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 72
+                    && account.getPassword() != null && passwordEncoder.matches(login.getPassword(), account.getPassword())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(new ResponseMessage("Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên để mở khóa."));
+            }
             return new ResponseEntity<>(new ResponseMessage("Tài khoản hoặc mật khẩu không đúng"), HttpStatus.UNAUTHORIZED);
         } catch (Exception e) {
             logger.error("Login processing failed", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(new ResponseMessage("Lỗi xử lý đăng nhập trên server. Vui lòng kiểm tra log backend"));
         }
+    }
+
+    private boolean disabledFailure(Throwable failure) {
+        for (int depth = 0; failure != null && depth < 10; depth++, failure = failure.getCause())
+            if (failure instanceof org.springframework.security.authentication.DisabledException) return true;
+        return false;
     }
 
     @PostMapping("/google")
