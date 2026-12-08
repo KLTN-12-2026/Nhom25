@@ -59,6 +59,19 @@ describe('MeetingRoomComponent member flow', () => {
       roomId: 'room', senderId: 'host', type: 'new-participant', ticket: 'once'
     });
   });
+  it('reuses a failed AI turn on retry and displays server-provided sources', () => {
+    const ask = jasmine.createSpy('ask').and.returnValue(throwError({ status: 503, error: { message: 'Overloaded' } }));
+    (component as any).meetingAi = { ask };
+    component.aiReady = true; component.aiInput = 'Tóm tắt cuộc họp hiện tại';
+    component.sendAiQuestion();
+    expect(component.aiMessages.length).toBe(1); expect(component.aiMessages[0].status).toBe('failed');
+    const sources = [{ id: 'N1', noteId: 1, meetingId: 1, roomCode: 'room', meetingTitle: 'Test', excerpt: 'Nội dung mẫu' }];
+    ask.and.returnValue(of({ answer: 'Tóm tắt [N1]', sources, scope: 'Cuộc họp hiện tại', coverage: 'Đã đối chiếu' }));
+    component.sendAiQuestion();
+    expect(component.aiMessages.length).toBe(2); expect(component.aiMessages[0].status).toBe('sent');
+    expect(component.aiMessages[1].sources[0].id).toBe('N1');
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
 
   it('clears recovered admission errors without overwriting camera errors', () => {
     component.errorMessage = 'Camera đang bị ứng dụng khác sử dụng';
@@ -70,6 +83,54 @@ describe('MeetingRoomComponent member flow', () => {
     component.retryAdmissionConnection();
     expect(component.admissionError).toBe('');
     expect(component.errorMessage).toContain('Camera');
+  });
+  it('disables AI on room disconnect while preserving the question', () => {
+    component.aiReady = true; component.aiInput = 'Hôm qua có sự kiện gì?';
+    const ask = jasmine.createSpy('ask'); (component as any).meetingAi = { ask };
+    socket.readyState = 3;
+    socket.onclose({ code: 1006, reason: 'interrupted' });
+    expect(component.aiReady).toBe(false);
+    component.sendAiQuestion();
+    expect(ask).not.toHaveBeenCalled();
+    expect(component.aiInput).toBe('Hôm qua có sự kiện gì?');
+  });
+  it('requires server-confirmed membership rather than an open socket alone', async () => {
+    socket.onopen();
+    expect(component.aiReady).toBe(false);
+    await socket.onmessage({ data: JSON.stringify({ type: 'meeting-roles-updated', roomId: 'room', state }) });
+    expect(component.aiReady).toBe(true);
+  });
+  it('keeps the failed AI turn and reconnects when the backend reports a missing room connection', () => {
+    const ask = jasmine.createSpy('ask').and.returnValue(throwError({ status: 409,
+      error: { code: 'MEETING_CONNECTION_REQUIRED', message: 'Reconnect' } }));
+    (component as any).meetingAi = { ask };
+    component.aiReady = true; component.aiInput = 'Hôm qua có sự kiện gì?';
+    component.sendAiQuestion();
+    expect(component.aiReady).toBe(false); expect(socket.close).toHaveBeenCalled();
+    expect(component.aiInput).toBe('Hôm qua có sự kiện gì?');
+    expect(component.aiMessages[0].status).toBe('failed');
+    ask.and.returnValue(of({ answer: 'Theo ghi chú hôm qua [N1]' }));
+    component.prepareAiChat();
+    expect(component.aiReady).toBe(true);
+    component.sendAiQuestion();
+    expect(component.aiMessages.length).toBe(2);
+    expect(component.aiMessages[0].status).toBe('sent');
+  });
+  it('does not confirm AI readiness from a roles response belonging to an old socket', () => {
+    const response = new Subject<any>(); service.getRoles.and.returnValue(response);
+    component.prepareAiChat(); expect(component.aiJoining).toBe(true);
+    (component as any).ws = { readyState: 1 };
+    response.next(state); response.complete();
+    expect(component.aiReady).toBe(false);
+    (component as any).ws = socket;
+  });
+  it('reconnects the room rather than writing another participant record on AI retry', async () => {
+    component.ws = null;
+    const reconnect = spyOn(component, 'connectWebSocket').and.returnValue(Promise.resolve());
+    const add = jasmine.createSpy('addParticipant'); (component as any).participantsService = { addParticipant: add };
+    component.prepareAiChat();
+    expect(reconnect).toHaveBeenCalled(); expect(add).not.toHaveBeenCalled();
+    expect(component.aiReady).toBe(false);
   });
 
   it('keeps waiting-list failures separate from permission to enter the room', () => {

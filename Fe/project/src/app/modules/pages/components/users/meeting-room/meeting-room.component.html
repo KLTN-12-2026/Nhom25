@@ -252,12 +252,24 @@
         <strong>Trợ lý AI · DTU MEET</strong>
         <button class="toggle-chat-btn" (click)="toggleAi()" aria-label="Đóng trợ lý AI">×</button>
       </div>
-      <p class="ai-notice">Chat riêng · Trợ lý dùng ghi chú cá nhân đã lưu trong phòng này và các cuộc họp trước để trả lời qua Gemini.</p>
+      <p class="ai-notice">Chat riêng · Mặc định dùng ghi chú cá nhân của phòng hiện tại. Bạn có thể yêu cầu tìm lịch sử, tổng hợp theo ngày/tuần hoặc đề xuất kế hoạch. Chỉ nội dung đã lưu được dùng làm nguồn.</p>
       <div class="chat-messages" #aiMessagesContainer role="log" aria-live="polite">
-        <p *ngIf="!aiMessages.length">Bạn có thể hỏi: “Làm sao chia sẻ màn hình?” hoặc “Tóm tắt AI hoạt động thế nào?”</p>
+        <p *ngIf="!aiMessages.length">Thử hỏi: “Tóm tắt cuộc họp hiện tại”, “Các cuộc họp hôm nay có nội dung gì?”, “Đề xuất kế hoạch từ ghi chú tuần này”.</p>
         <div *ngFor="let message of aiMessages" class="chat-message" [class.mine]="message.role === 'user'">
           <div class="message-sender"><b>{{ message.role === 'user' ? 'Bạn' : 'Trợ lý AI' }}</b></div>
           <div class="message-content ai-answer">{{ message.text }}</div>
+          <small *ngIf="message.status === 'pending'">Đang gửi…</small>
+          <small *ngIf="message.status === 'failed'">Gửi thất bại — gửi lại cùng câu hỏi sẽ dùng lại lượt này.</small>
+          <div *ngIf="message.role === 'assistant'" class="ai-sources">
+            <small *ngIf="message.scope">Phạm vi: {{ message.scope }}</small>
+            <small *ngIf="message.coverage">{{ message.coverage }}</small>
+            <details *ngFor="let source of message.sources">
+              <summary>[{{ source.id }}] {{ source.meetingTitle || source.roomCode }} · Ghi chú #{{ source.noteId }}</summary>
+              <small>Thời gian cuộc họp: {{ source.meetingStartedAt ? (source.meetingStartedAt | date:'dd/MM/yyyy HH:mm') : 'Chưa có' }}</small>
+              <small>Cập nhật ghi chú: {{ source.updatedAt ? (source.updatedAt | date:'dd/MM/yyyy HH:mm') : 'Chưa có' }}</small>
+              <p>{{ source.excerpt }}</p>
+            </details>
+          </div>
         </div>
         <p *ngIf="aiLoading" role="status">AI đang trả lời… Vui lòng chờ, yêu cầu sẽ tự dừng nếu quá thời gian.</p>
         <p *ngIf="aiJoining" role="status">Đang kết nối trợ lý AI…</p>

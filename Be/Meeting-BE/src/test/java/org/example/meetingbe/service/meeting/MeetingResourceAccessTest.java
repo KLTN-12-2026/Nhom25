@@ -39,4 +39,16 @@ class MeetingResourceAccessTest {
         when(sessions.online("room", 2L)).thenReturn(true); u.setStatus(true);
         assertThrows(ResponseStatusException.class, () -> access.require(m, u));
     }
+    @Test void aiDisconnectedMemberGetsRecoverableConflictWithoutWeakeningOtherResources() {
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->access.requireForAi(m,u)).getStatusCode().value());
+        assertEquals(403,assertThrows(ResponseStatusException.class,()->access.require(m,u)).getStatusCode().value());
+        when(sessions.online("room",2L)).thenReturn(true);
+        assertDoesNotThrow(()->access.requireForAi(m,u));
+    }
+    @Test void aiStrangersAndRemovedUsersAreForbiddenRatherThanOfferedReconnect() {
+        when(participants.findByUserIdAndMeetingId(2L,1L)).thenReturn(null);
+        assertEquals(403,assertThrows(ResponseStatusException.class,()->access.requireForAi(m,u)).getStatusCode().value());
+        when(participants.findByUserIdAndMeetingId(2L,1L)).thenReturn(p); p.setRemoved(true);
+        assertEquals(403,assertThrows(ResponseStatusException.class,()->access.requireForAi(m,u)).getStatusCode().value());
+    }
 }

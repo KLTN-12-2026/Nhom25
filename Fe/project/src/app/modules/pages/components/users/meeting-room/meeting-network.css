@@ -7,3 +7,8 @@
 .network-actions button:disabled { opacity: .5; cursor: default; }
 .video-label .route-badge { margin-left: 6px; font-size: 10px; color: #d8e4f4; }
 @media(max-width:700px) { .network-panel { margin: 6px 10px 0; font-size: 11px; } }
+.ai-sources { margin-top: 8px; font-size: 11px; color: #52617a; }
+.ai-sources small { display: block; line-height: 1.5; }
+.ai-sources details { margin-top: 6px; border-top: 1px solid #dce3ed; padding-top: 6px; }
+.ai-sources summary { cursor: pointer; }
+.ai-sources p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; margin: 6px 0; }

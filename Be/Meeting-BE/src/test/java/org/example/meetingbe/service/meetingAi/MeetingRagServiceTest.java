@@ -1,0 +1,217 @@
+package org.example.meetingbe.service.meetingAi;
+import org.example.meetingbe.model.Meeting;
+import org.example.meetingbe.repository.MeetingNoteRepository;
+import org.junit.jupiter.api.*;
+import org.mockito.ArgumentCaptor;
+import java.time.*;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
+
+class MeetingRagServiceTest {
+    MeetingNoteRepository notes; MeetingAiService ai; MeetingRagService rag; Meeting room;
+    final LocalDate today = LocalDate.of(2026,12,8);
+    @BeforeEach void setup() {
+        notes = mock(MeetingNoteRepository.class); ai = mock(MeetingAiService.class);
+        rag = new MeetingRagService(notes, ai, Clock.fixed(Instant.parse("2026-12-07T18:30:00Z"), ZoneOffset.UTC), ZoneId.of("Asia/Ho_Chi_Minh"));
+        room = new Meeting(); room.setId(5L); room.setTitle("Hiện tại"); room.setCode("current");
+        when(ai.answerRag(anyString(), any())).thenReturn("Theo ghi chú [N1].");
+    }
+    MeetingNoteRepository.AiNote note(long id, String content) {
+        return new MeetingNoteRepository.AiNote() {
+            public Long getNoteId() { return id; }
+            public Long getMeetingId() { return 5L; }
+            public String getRoomCode() { return "current"; }
+            public String getMeetingTitle() { return "Hiện tại"; }
+            public LocalDateTime getMeetingStartedAt() { return today.atTime(9,0); }
+            public Instant getUpdatedAt() { return Instant.parse("2026-12-08T02:00:00Z"); }
+            public String getContent() { return content; }
+        };
+    }
+    @Test void dateUsesServerClockAndTimezoneWithoutNotesOrGemini() {
+        var result = rag.answer(2L, room, "Ngày hôm nay ngày mấy?");
+        assertTrue(result.answer().contains("08/12/2026")); assertFalse(result.generated());
+        verifyNoInteractions(notes, ai);
+    }
+    @Test void currentSummaryIncludesAllPersonalNotesAndOnlyCurrentRoom() {
+        when(notes.findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any())).thenReturn(List.of(note(1,"Kiểm thử AI."),note(2,"Chốt tài liệu.")));
+        var result = rag.answer(2L, room, "Tóm tắt cuộc họp hiện tại");
+        assertEquals(2, result.sources().size()); assertTrue(result.generated());
+        var context = ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai).answerRag(anyString(), context.capture());
+        assertEquals("2026-12-08", context.getValue().currentDate());
+        verify(notes).findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any());
+    }
+    @Test void todayFiltersMeetingDatesBeforeRetrieval() {
+        rag.answer(2L, room, "Các cuộc họp hôm nay có nội dung gì?");
+        verify(notes).findAiNotes(eq(2L), isNull(), isNull(), eq(today.atStartOfDay()), eq(today.plusDays(1).atStartOfDay()), any());
+        verifyNoInteractions(ai);
+    }
+    @Test void scopeSwitchDropsOldConversationAndFollowUpKeepsNewScope() {
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+            .thenReturn(List.of(note(1,"Thanh toán giao cho Minh.")));
+        rag.answer(2L, room, "Tóm tắt tất cả lịch sử ghi chú");
+        rag.answer(2L, room, "Vậy trong cuộc họp hiện giờ");
+        var contexts = ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai,times(2)).answerRag(anyString(), contexts.capture());
+        assertTrue(contexts.getAllValues().get(1).conversation().isEmpty());
+        assertEquals("Cuộc họp hiện tại", contexts.getAllValues().get(1).scope());
+        rag.answer(2L, room, "Thêm chi tiết");
+        verify(notes,times(2)).findAiNotes(eq(2L),eq(5L),isNull(),isNull(),isNull(),any());
+    }
+    @Test void oversizedSummaryDoesNotPretendToCoverEverythingOrCallModel() {
+        when(notes.findAiNotes(eq(2L),eq(5L),isNull(),isNull(),isNull(),any()))
+            .thenReturn(List.of(note(1,"A".repeat(10000)),note(2,"B".repeat(10000))));
+        var result = rag.answer(2L,room,"Tổng hợp cuộc họp hiện tại");
+        assertFalse(result.generated()); assertTrue(result.answer().contains("quá lớn")); verifyNoInteractions(ai);
+    }
+    @Test void sessionsAreIsolatedByUserAndRoom() {
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+            .thenReturn(List.of(note(1,"Thanh toán giao cho Minh.")));
+        rag.answer(2L,room,"Tóm tắt tất cả lịch sử ghi chú");
+        rag.answer(3L,room,"Thêm chi tiết");
+        verify(notes).findAiNotes(eq(3L),eq(5L),isNull(),isNull(),isNull(),any());
+    }
+    @Test void plannerDistinguishesTaskModesAndPluralHistory() {
+        var plan = MeetingQuestionPlanner.resolve("Đề xuất kế hoạch tuần này",null,today);
+        assertEquals(MeetingQuestionPlanner.Intent.PLAN,plan.intent()); assertEquals(today.minusDays(1),plan.from());
+        assertEquals(MeetingQuestionPlanner.Intent.ANALYSIS,MeetingQuestionPlanner.resolve("Phân tích rủi ro cuộc họp hiện tại",null,today).intent());
+        assertEquals(MeetingQuestionPlanner.Scope.HISTORY,MeetingQuestionPlanner.resolve("Tóm tắt các cuộc họp trước",null,today).scope());
+        assertEquals(MeetingQuestionPlanner.Intent.HELP,MeetingQuestionPlanner.resolve("Làm sao lưu ghi chú?",null,today).intent());
+        assertNotEquals(MeetingQuestionPlanner.Intent.CLOCK,MeetingQuestionPlanner.resolve("Hôm nay là ngày kiểm thử không?",null,today).intent());
+    }
+    @Test void invalidOrUnclearDatesAskForClarification() {
+        assertFalse(MeetingQuestionPlanner.resolve("Tóm tắt cuộc họp ngày 31/02/2026",null,today).clarification().isEmpty());
+        assertFalse(MeetingQuestionPlanner.resolve("Tổng hợp tháng trước",null,today).clarification().isEmpty());
+        var plan=MeetingQuestionPlanner.resolve("Tóm tắt từ 01/12/2026 đến 07/12/2026",null,today);
+        assertEquals(LocalDate.of(2026,12,1),plan.from()); assertEquals(today,plan.until());
+    }
+    @Test void workSequenceKeepsTopicScopeAndDraftWithoutExtraModelCalls() {
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+                .thenReturn(List.of(note(1,"An kiểm thử đăng nhập; Bình chốt tài liệu.")));
+        rag.answer(2L, room, "Tổng hợp công việc tuần này");
+        rag.answer(2L, room, "Việc nào cần ưu tiên?");
+        rag.answer(2L, room, "Lập kế hoạch cho những việc đó");
+        var contexts = ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai,times(3)).answerRag(anyString(), contexts.capture());
+        var second = contexts.getAllValues().get(1); var third = contexts.getAllValues().get(2);
+        assertEquals("PLAN", second.intent());
+        assertTrue(second.memory().continuing());
+        assertEquals("Tổng hợp công việc tuần này", third.memory().topic());
+        assertEquals("Việc nào cần ưu tiên?", third.memory().lastRequest());
+        assertEquals(List.of(1L), third.memory().focusNoteIds());
+        assertEquals("Theo ghi chú [N1].", third.memory().lastDraft());
+        assertEquals(today.minusDays(1).toString(), third.periodFrom());
+    }
+    @Test void changedNotesDiscardOldDraftAndConversationButKeepTopic() {
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+                .thenReturn(List.of(note(1,"An kiểm thử.")), List.of(note(1,"Bình kiểm thử.")));
+        rag.answer(2L,room,"Tổng hợp công việc tuần này");
+        rag.answer(2L,room,"Lập kế hoạch cho những việc đó");
+        var contexts = ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai,times(2)).answerRag(anyString(),contexts.capture());
+        var current = contexts.getValue();
+        assertTrue(current.conversation().isEmpty()); assertEquals("",current.memory().lastDraft());
+        assertTrue(current.sources().get(0).excerpt().contains("Bình"));
+        assertEquals("Tổng hợp công việc tuần này",current.memory().topic());
+    }
+    @Test void independentTopicAndDifferentRoomDoNotReuseMemory() {
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+                .thenReturn(List.of(note(1,"An kiểm thử; Bình chốt tài liệu.")));
+        rag.answer(2L,room,"Tổng hợp công việc tuần này");
+        rag.answer(2L,room,"Tóm tắt tài liệu tuần này");
+        var another = new Meeting(); another.setId(8L); another.setTitle("Khác");
+        rag.answer(2L,another,"Lập kế hoạch cho những việc đó");
+        var contexts = ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai,times(3)).answerRag(anyString(),contexts.capture());
+        assertFalse(contexts.getAllValues().get(1).memory().continuing());
+        assertTrue(contexts.getAllValues().get(1).conversation().isEmpty());
+        assertFalse(contexts.getValue().memory().continuing());
+    }
+    @Test void failedCallDoesNotReplaceLastSuccessfulWorkContext() {
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+                .thenReturn(List.of(note(1,"An kiểm thử.")));
+        rag.answer(2L,room,"Tổng hợp công việc tuần này");
+        when(ai.answerRag(anyString(),any())).thenThrow(new IllegalStateException("provider unavailable"));
+        assertThrows(IllegalStateException.class,()->rag.answer(2L,room,"Việc nào cần ưu tiên?"));
+        doReturn("Đề xuất [N1].").when(ai).answerRag(anyString(),any());
+        rag.answer(2L,room,"Lập kế hoạch cho những việc đó");
+        var contexts=ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai,times(3)).answerRag(anyString(),contexts.capture());
+        assertEquals("Tổng hợp công việc tuần này",contexts.getValue().memory().lastRequest());
+    }
+    @Test void missingEvidenceDoesNotReuseCachedDraftOrCallGemini() {
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+                .thenReturn(List.of(note(1,"An kiểm thử.")),List.of());
+        rag.answer(2L,room,"Tổng hợp công việc tuần này");
+        var result=rag.answer(2L,room,"Lập kế hoạch cho những việc đó");
+        assertFalse(result.generated()); assertTrue(result.sources().isEmpty());
+        verify(ai,times(1)).answerRag(anyString(),any());
+    }
+    @Test void conversationHasBoundedSizeAndClockDoesNotReplaceWorkTopic() {
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+                .thenReturn(List.of(note(1,"An kiểm thử.")));
+        rag.answer(2L,room,"Tổng hợp công việc tuần này");
+        for(int i=0;i<6;i++) rag.answer(2L,room,"Thêm chi tiết");
+        rag.answer(2L,room,"Hôm nay ngày mấy?");
+        rag.answer(2L,room,"Lập kế hoạch cho những việc đó");
+        var contexts=ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai,times(8)).answerRag(anyString(),contexts.capture());
+        assertEquals(8,contexts.getValue().conversation().size());
+        assertEquals("Tổng hợp công việc tuần này",contexts.getValue().memory().topic());
+    }
+    private MeetingTaskDraft taskDraft(String deadline,List<String> adjusted) {
+        return new MeetingTaskDraft(List.of(new MeetingTaskDraft.Item("T1","Kiểm thử","An",deadline,"UNKNOWN",
+                List.of(new MeetingTaskDraft.Evidence("N1","An kiểm thử.")),adjusted)));
+    }
+    @Test void extractEditPlanWorkInChatAndSaveNeverWritesOrCallsModel() {
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+                .thenReturn(List.of(note(1,"An kiểm thử.")));
+        var original=taskDraft("",List.of()); var changed=taskDraft("15/12/2026",List.of("dueDate"));
+        when(ai.draftTasks(anyString(),any(),any())).thenReturn(original,changed);
+        var result=rag.answer(2L,room,"Trích xuất công việc từ ghi chú tuần này");
+        assertTrue(result.answer().contains("T1. Kiểm thử")); assertTrue(result.generated());
+        var edited=rag.answer(2L,room,"Đổi deadline T1 sang 15/12/2026");
+        assertTrue(edited.answer().contains("bạn chỉnh trong bản nháp"));
+        verify(ai).draftTasks(eq("Đổi deadline T1 sang 15/12/2026"),any(),eq(original));
+        rag.answer(2L,room,"Lập kế hoạch cho những việc đó");
+        var context=ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai).answerRag(anyString(),context.capture());
+        assertEquals(changed.items(),context.getValue().memory().taskDraft());
+        assertEquals(today.minusDays(1).toString(),context.getValue().periodFrom());
+        clearInvocations(notes,ai);
+        var save=rag.answer(2L,room,"Xác nhận lưu danh sách này");
+        assertFalse(save.generated()); assertTrue(save.answer().contains("chưa hỗ trợ lưu"));
+        verifyNoInteractions(notes,ai);
+    }
+    @Test void editingWithoutDraftOrWithChangedSourceAsksToExtractAgain() {
+        var initial=rag.answer(2L,room,"Đổi deadline T1 sang 15/12/2026");
+        assertFalse(initial.generated()); verifyNoInteractions(notes,ai);
+        when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
+                .thenReturn(List.of(note(1,"An kiểm thử.")),List.of(note(1,"Bình kiểm thử.")));
+        when(ai.draftTasks(anyString(),any(),any())).thenReturn(taskDraft("",List.of()));
+        rag.answer(2L,room,"Trích xuất công việc tuần này");
+        var changed=rag.answer(2L,room,"Đổi deadline T1 sang 15/12/2026");
+        assertFalse(changed.generated()); assertTrue(changed.answer().contains("trích xuất lại"));
+        verify(ai,times(1)).draftTasks(anyString(),any(),any());
+    }
+    @Test void deadlineValueDoesNotChangeOriginalMeetingPeriod() {
+        var previous=MeetingQuestionPlanner.resolve("Trích xuất công việc tuần trước",null,today);
+        var edit=MeetingQuestionPlanner.resolve("Đổi deadline T1 sang hôm nay",previous,today);
+        assertEquals(MeetingQuestionPlanner.Intent.TASK_EDIT,edit.intent());
+        assertEquals(previous.scope(),edit.scope()); assertEquals(previous.from(),edit.from());
+        assertEquals(previous.until(),edit.until());
+    }
+    @Test void conversationalCurrentlyDoesNotOverrideYesterdayAndEventsUseSummary() {
+        String question="Hiện tại xác định được ngày hôm qua có sự kiện gì không";
+        var plan=MeetingQuestionPlanner.resolve(question,null,today);
+        assertEquals(MeetingQuestionPlanner.Scope.YESTERDAY,plan.scope());
+        assertEquals(MeetingQuestionPlanner.Intent.SUMMARY,plan.intent());
+        when(notes.findAiNotes(eq(2L),isNull(),isNull(),eq(today.minusDays(1).atStartOfDay()),eq(today.atStartOfDay()),any()))
+                .thenReturn(List.of(note(1,"An đã chốt tài liệu.")));
+        var result=rag.answer(2L,room,question);
+        assertTrue(result.generated()); assertEquals(1,result.sources().size());
+        assertEquals(MeetingQuestionPlanner.Scope.CURRENT,MeetingQuestionPlanner.resolve("Nội dung cuộc họp hiện tại so với hôm qua",null,today).scope());
+    }
+}

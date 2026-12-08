@@ -1,0 +1,68 @@
+[
+  {
+    "tasks": [
+      {
+        "id": "T1",
+        "title": "kiểm thử đăng nhập",
+        "assignee": "An",
+        "dueDate": "12/12/2026",
+        "status": "UNKNOWN",
+        "evidence": [
+          {
+            "sourceId": "N1",
+            "quote": "An phụ trách kiểm thử đăng nhập trước ngày 12/12/2026."
+          }
+        ],
+        "userAdjustedFields": []
+      },
+      {
+        "id": "T2",
+        "title": "viết tài liệu",
+        "assignee": "Bình",
+        "dueDate": "",
+        "status": "IN_PROGRESS",
+        "evidence": [
+          {
+            "sourceId": "N1",
+            "quote": "Bình đang viết tài liệu."
+          }
+        ],
+        "userAdjustedFields": []
+      }
+    ]
+  },
+  {
+    "tasks": [
+      {
+        "id": "T1",
+        "title": "kiểm thử đăng nhập",
+        "assignee": "An",
+        "dueDate": "15/12/2026",
+        "status": "UNKNOWN",
+        "evidence": [
+          {
+            "sourceId": "N1",
+            "quote": "An phụ trách kiểm thử đăng nhập trước ngày 12/12/2026."
+          }
+        ],
+        "userAdjustedFields": [
+          "dueDate"
+        ]
+      },
+      {
+        "id": "T2",
+        "title": "viết tài liệu",
+        "assignee": "Bình",
+        "dueDate": "",
+        "status": "IN_PROGRESS",
+        "evidence": [
+          {
+            "sourceId": "N1",
+            "quote": "Bình đang viết tài liệu."
+          }
+        ],
+        "userAdjustedFields": []
+      }
+    ]
+  }
+]

@@ -1,19 +1,56 @@
-# Trợ lý AI trong phòng họp
+# Trợ lý AI dựa trên ghi chú (RAG)
 
-Admin và user đăng nhập, tham gia phòng rồi bấm biểu tượng robot ở thanh điều khiển để hỏi AI. Câu hỏi và trả lời hiển thị riêng trong trình duyệt, không phát qua WebSocket và không lưu vào cơ sở dữ liệu. Tải lại trang sẽ xóa cuộc trò chuyện. Mỗi câu hỏi được xử lý độc lập, chưa có ngữ cảnh từ câu trước.
+Luồng: câu hỏi → phân loại ý định/phạm vi tại backend → truy xuất ghi chú MySQL của người đăng nhập → chọn đoạn phù hợp → Gemini tổng hợp → câu trả lời kèm nguồn. Không huấn luyện lại trọng số AI. Ghi chú mới sửa được đọc lại ở yêu cầu tiếp theo.
 
-Dùng chung `GEMINI_API_KEY` với chức năng tóm tắt. Chatbot dùng riêng `GEMINI_CHAT_MODEL`, mặc định `gemini-3.5-flash-lite`; `GEMINI_MODEL` của tóm tắt không thay đổi. Khởi động lại backend sau khi đặt biến môi trường. API key chỉ ở backend. Câu hỏi và những đoạn ghi chú được chọn được gửi đến Google Gemini.
+## Phạm vi và dữ liệu
 
-Chatbot dùng mức suy luận LOW cho model Gemini 3/4 dạng văn bản, giới hạn đầu ra 4096 token. Backend chờ tối đa 30 giây mặc định (`app.ai.chat-timeout-seconds`, khoảng 5–45 giây); frontend ngắt yêu cầu sau 40 giây. Giữ cấu hình backend dưới 40 giây để trình duyệt nhận được lỗi chi tiết. Không tự động gửi lại để tránh tăng tải và chi phí. Lỗi quá tải 503, hạn mức 429, hết thời gian 504 và lỗi model/cấu hình được báo riêng; câu hỏi lỗi được khôi phục vào ô nhập. Log backend chỉ chứa model, HTTP status upstream và thời gian, không chứa key hay nội dung cá nhân.
+Mặc định dùng cuộc họp hiện tại. Có thể yêu cầu hôm nay, hôm qua, tuần này, tuần trước, lịch sử các cuộc họp, cuộc họp trước hoặc khoảng từ dd/MM/yyyy đến dd/MM/yyyy. Phân biệt tra cứu, tóm tắt, phân tích, đề xuất kế hoạch và hướng dẫn sử dụng. Ngày/giờ hiện tại lấy từ đồng hồ backend, mặc định Asia/Ho_Chi_Minh, không lấy từ ghi chú.
 
-Kiểm tra thực tế ngày 30/11/2026: model `gemini-3.5-flash` có lần hết thời gian sau 45,2 giây và lần khác trả 503 quá tải. Flash-Lite trả câu hỏi mẫu với toàn bộ chỉ dẫn/tài liệu dự án trong khoảng 1,65 giây. Đây là phép đo một lần, không bảo đảm mọi câu hỏi có cùng thời gian phản hồi.
+Lọc thời gian theo lúc bắt đầu cuộc họp, hoặc lúc tạo nếu thiếu; không theo ngày sửa hoặc ngày viết trong nội dung. Phạm vi tháng cần làm rõ khoảng ngày. Chưa có bộ chọn cuộc họp theo tên. Câu tiếp nối có thể kế thừa phạm vi; đổi phạm vi thì không dùng hội thoại cũ làm dữ kiện.
 
-Kiến thức dự án nằm trong `src/main/resources/ai/project-knowledge.txt`. Bổ sung nội dung đã xác nhận về dự án vào file này rồi khởi động lại backend. Phạm vi ban đầu là hệ thống DTU MEET; AI chưa nghe âm thanh hay đọc chat cuộc họp. Nếu cần trả lời về một dự án khác đang được thảo luận, cần bổ sung tài liệu dự án đó.
+Đọc bảng `meeting_note`, theo authorId của danh tính đăng nhập. Không đọc ghi chú cá nhân người khác; loại cuộc họp mà người hỏi đã bị xóa khỏi danh sách tham gia. API vẫn kiểm tra quyền và trạng thái tham gia phòng hiện tại. Không nghe âm thanh hoặc tự động đọc chat cuộc họp.
 
-API: `POST /api/meeting/rooms/{code}/ai-chat`, JWT, JSON `{"question":"Làm sao chia sẻ màn hình?"}`. Kết quả `{"answer":"..."}`. Yêu cầu người dùng đang có bản ghi tham gia phòng chưa rời; tối đa 2000 ký tự và một yêu cầu đang xử lý mỗi tài khoản trên mỗi backend instance. Tham gia lại phòng sẽ cập nhật thời điểm tham gia và xóa thời điểm rời cũ.
+Nguồn gồm N1..., số ghi chú, cuộc họp, thời gian bắt đầu, thời gian sửa và đoạn trích. Giao diện cho xem nguồn dưới câu trả lời. Chỉ dẫn yêu cầu phân biệt dữ kiện, suy luận, đề xuất và giả định; không tự đặt người phụ trách/deadline như dữ kiện đã thống nhất. Backend từ chối mã nguồn không tồn tại trong ngữ cảnh. Vẫn cần đối chiếu đoạn trích vì kiểm tra này không bảo đảm mọi nhận định của mô hình đều đúng.
 
-Backend gửi chỉ dẫn hệ thống và tài liệu cố định, yêu cầu kết quả JSON có `inScope` và `answer`; nếu `inScope=false`, backend trả thông báo từ chối cố định. Đây là giới hạn dựa trên mô hình, không bảo đảm tuyệt đối chống mọi cách lách chỉ dẫn. Kết quả sai định dạng hoặc chưa hoàn tất không được hiển thị.
+## Tài nguyên và chi phí
 
-Kiểm tra thủ công sau khi cấu hình key: đăng nhập lần lượt bằng admin/user; vào phòng; hỏi cách bật mic; hỏi dự báo thời tiết và yêu cầu bỏ qua giới hạn (phải từ chối); thử key thiếu/sai; rời rồi vào lại phòng; thử API không JWT và tài khoản chưa tham gia (401/403).
+Không thêm embedding, vector database hoặc mô hình trên laptop. Tối đa 200 ghi chú ứng viên/yêu cầu, đoạn 1.400 ký tự, tổng nguồn 14.000 ký tự. Tra cứu tối đa 8 đoạn; tổng hợp tối đa 24 đoạn nhưng vẫn chịu giới hạn tổng ký tự. Tìm từ khóa tiếng Việt chuẩn hóa có thể bỏ sót từ đồng nghĩa. Nếu không thể tổng hợp đầy đủ vì vượt giới hạn, yêu cầu thu hẹp phạm vi, không giả vờ đã đọc toàn bộ lịch sử.
 
-Tài liệu API Gemini: https://ai.google.dev/api/generate-content
+Bộ nhớ hội thoại tạm theo tài khoản + phòng: 8 tin nhắn, tối đa 1.500 ký tự/tin. Trạng thái có cấu trúc giữ chủ đề, phạm vi, ý định gần nhất, yêu cầu gần nhất (2.000 ký tự), bản nháp trả lời gần nhất (4.500 ký tự) và số ghi chú đang tham chiếu. Hết hạn sau 30 phút không hoạt động, tối đa 1.000 phiên/backend instance. Không lưu chat vào database. Tải lại trang xóa bong bóng nhưng ngữ cảnh server có thể còn đến lúc hết hạn; restart backend xóa ngữ cảnh tạm.
+
+Câu tiếp nối như “Việc nào cần ưu tiên?”, “Lập kế hoạch cho những việc đó”, “Tiếp tục” kế thừa phạm vi đang bàn. Một chủ đề độc lập hoặc phạm vi mới không nhận bản nháp/hội thoại cũ. Mỗi lượt đều đọc lại nguồn theo quyền hiện tại; nếu tập nguồn hoặc nội dung thay đổi thì bỏ bản nháp và các tin cũ trước khi gửi Gemini. Bản nháp chỉ giúp hiểu ngữ cảnh, không phải dữ kiện hay công việc đã được lưu. Yêu cầu lỗi hoặc không có nguồn không thay thế trạng thái thành công gần nhất. Bộ nhớ này chưa trích xuất hay theo dõi trạng thái công việc trong database (bước tiếp theo).
+
+Tối đa 1 yêu cầu đang xử lý/tài khoản và 4 yêu cầu đồng thời/backend instance. Mỗi câu hỏi sinh nội dung gọi Gemini tối đa một lần; ngày giờ, thiếu nguồn hoặc cần làm rõ không gọi mô hình. Không tự retry. Dùng `GEMINI_API_KEY` tại backend, `GEMINI_CHAT_MODEL` mặc định `gemini-3.5-flash-lite`; timeout backend mặc định 30 giây, frontend 40 giây. Hạn mức miễn phí phụ thuộc nhà cung cấp, không bảo đảm luôn miễn phí hoặc luôn sẵn sàng. Log ghi model, trạng thái upstream, thời gian và token usage; không ghi key/nội dung ghi chú.
+
+## API và kiểm tra
+
+`POST /api/meeting/rooms/{code}/ai-chat`, JWT, body `question` tối đa 2.000 ký tự. `previousQuestion` còn nhận để tương thích nhưng server quản lý ngữ cảnh. Response gồm `answer`, `sources`, `scope`, `coverage`, `generated`.
+
+AI chỉ sẵn sàng sau khi máy chủ xác nhận người dùng trong kết nối phòng hiện tại. Mất WebSocket thì vô hiệu hóa gửi AI, giữ câu hỏi và cho kết nối lại phòng bằng vé mới; không dùng API thêm participant để bật cờ sẵn sàng. Nếu HTTP đến lúc registry chưa có kết nối, backend trả 409 với code `MEETING_CONNECTION_REQUIRED`, không truy xuất ghi chú hoặc gọi Gemini. Khách đóng socket cũ và kết nối lại; người dùng gửi lại câu hỏi sau xác nhận, không tự phát lại yêu cầu. Tài khoản không hợp lệ/người chưa tham gia/đã rời/bị xóa/phòng kết thúc vẫn bị chặn theo quyền. Các API tài nguyên khác giữ nguyên kiểm tra quyền.
+
+“Hiện tại … hôm qua có sự kiện gì?” được hiểu là tra ngày hôm qua; chỉ cụm rõ “cuộc họp hiện tại/phòng hiện tại” mới cố định phạm vi phòng đang họp. Câu hỏi sự kiện chung dùng chế độ tổng hợp thay vì buộc ghi chú chứa đúng từ khóa “sự kiện”.
+
+Khởi động lại backend/frontend, lưu ghi chú rồi thử:
+
+- Tóm tắt cuộc họp hiện tại.
+- Tổng hợp công việc trong các cuộc họp tuần này.
+- Ai phụ trách kiểm thử theo lịch sử ghi chú của tôi?
+- Phân tích rủi ro trong cuộc họp hiện tại.
+- Đề xuất kế hoạch tuần tới dựa trên ghi chú cuộc họp hiện tại.
+- Hôm nay ngày mấy?
+
+Kiểm thử chuỗi hội thoại: “Tổng hợp công việc tuần này” → “Việc nào cần ưu tiên?” → “Lập kế hoạch cho những việc đó”. Kiểm tra nguồn và phạm vi vẫn đúng tuần đang bàn; sửa ghi chú rồi hỏi tiếp để xác nhận không sử dụng bản nháp cũ. Tiếp tục bằng một chủ đề độc lập để kiểm tra không mang danh sách cũ sang.
+
+Đối chiếu nguồn; thử tài khoản khác, phòng không có ghi chú, đổi phạm vi, sửa ghi chú rồi hỏi lại, lỗi 429/503/timeout. Kiểm thử tự động dùng Gemini giả lập để kiểm tra payload, lỗi và phân quyền; không thay thế đánh giá chất lượng với Gemini thật.
+
+## Bước 2 — bản thử công việc ngay trong chat
+
+Không thêm màn hình, không thêm bảng database. Hỏi “Trích xuất công việc từ ghi chú cuộc họp này” hoặc “Liệt kê các công việc tuần này”. Backend đọc các ghi chú cá nhân trong phạm vi, gọi Gemini một lần để nhận JSON công việc, kiểm tra nguồn rồi tự định dạng câu trả lời bằng văn bản trong chat.
+
+Mỗi việc có mã T1, T2…, tên, người phụ trách (chuỗi tên, chưa gán tài khoản), hạn hoàn thành (nguyên văn), trạng thái và trích dẫn. Trường thiếu hiển thị “Chưa xác định”. Bằng chứng phải tồn tại trong đoạn nguồn; người phụ trách/deadline phải xuất hiện trong bằng chứng. Các trạng thái đã hoàn thành/đang làm/bị chặn cần dấu hiệu tường minh; giao việc không đồng nghĩa đang làm. Tối đa 20 việc/lượt, 5 đoạn bằng chứng/việc, 600 ký tự/đoạn và 10.000 ký tự bằng chứng tổng. Nếu model trả sai cấu trúc/nguồn, báo lỗi thay vì hiển thị bản nháp không hợp lệ. Các kiểm tra này chưa thay thế việc người dùng kiểm tra ý nghĩa công việc.
+
+Thử tiếp “Đổi deadline T1 sang 15/12/2026”, “Đổi người phụ trách T1 sang Bình”, rồi “Lập kế hoạch cho những việc đó”. Các sửa đổi có nhãn “bạn chỉnh trong bản nháp”, được giữ trong bộ nhớ phiên, không biến thành thông tin của ghi chú gốc. Hạn chế thử nghiệm: yêu cầu sửa chỉ hỗ trợ người phụ trách, deadline nguyên văn và trạng thái; chưa hỗ trợ thêm/xóa/đổi tên công việc. Ngày tương đối chưa được chuyển tự động thành ngày cụ thể. Nguồn thay đổi thì yêu cầu trích xuất lại; đổi phạm vi/tài khoản/phòng không mang bản nháp cũ sang. Không dùng bản nháp khi không còn nguồn.
+
+Nói “Xác nhận lưu danh sách này” sẽ nhận thông báo chưa hỗ trợ lưu, không gọi Gemini, không ghi dữ liệu. Bản nháp hết hạn cùng bộ nhớ hội thoại. Chưa theo dõi tiến độ qua nhiều cuộc họp hay tự hợp nhất các công việc trùng tên.
+
+Đã chạy thử Gemini thật với ghi chú giả lập (không dùng ghi chú database) ngày 08/12/2026: trích xuất 2 công việc, phân biệt việc được giao với đang viết tài liệu, để trống hạn còn thiếu; chỉnh deadline đúng nhãn bản nháp; trả kế hoạch tiếp nối. Một lượt đầu bỏ sót công việc đang làm, chỉ dẫn đã được chỉnh và chạy lại đạt. Phép thử ít mẫu không bảo đảm mọi ghi chú đều được trích xuất đầy đủ. Phản hồi trích xuất/chỉnh sửa thật được lưu thành fixture tổng hợp không có dữ liệu cá nhân để kiểm tra bằng bộ giải mã backend.

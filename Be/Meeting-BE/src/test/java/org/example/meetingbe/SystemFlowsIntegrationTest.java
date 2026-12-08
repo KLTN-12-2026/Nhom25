@@ -267,8 +267,8 @@ class SystemFlowsIntegrationTest {
         assertTrue(call("GET", base + "/export?format=txt", member, null).body().contains("QA personal note"));
         HttpResponse<String> word = call("GET", base + "/export?format=docx", member, null);
         assertEquals(200, word.statusCode()); assertTrue(word.headers().firstValue("Content-Type").orElse("").contains("wordprocessingml"));
-        when(assistant.answer(eq("test"), anyString(), anyList())).thenReturn("QA answer");
-        assertEquals("QA answer", body(call("POST", "/api/meeting/rooms/" + code + "/ai-chat", member, Map.of("question", "test")), 200).path("answer").asText());
+        when(assistant.answerRag(eq("Tóm tắt cuộc họp hiện tại"), any())).thenReturn("QA answer");
+        assertEquals("QA answer", body(call("POST", "/api/meeting/rooms/" + code + "/ai-chat", member, Map.of("question", "Tóm tắt cuộc họp hiện tại")), 200).path("answer").asText());
         when(ai.summarize(any(), eq("audio/webm"))).thenReturn(new GeminiMeetingService.Result("QA summary", "QA transcript"));
         String boundary = "qa-boundary";
         String multipart = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"meetingId\"\r\n\r\n" + id

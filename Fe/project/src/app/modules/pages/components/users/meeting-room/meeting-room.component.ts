@@ -11,7 +11,7 @@ import { RemoteMedia } from './remote-media';
 import { hasTurnServer, MediaRoute, probeTurnAllocation, selectedMediaRoute } from './media-connectivity';
 import { ToastrService } from 'ngx-toastr';
 import { ParticipantsService } from 'src/app/services/participants.service';
-import { MeetingAiService } from 'src/app/services/meeting-ai.service';
+import { MeetingAiService, AiChatMessage } from 'src/app/services/meeting-ai.service';
 import { Subscription } from 'rxjs';
 import { PeerNegotiation } from './peer-negotiation';
 import { Admission, MeetingAdmissionService } from 'src/app/services/meeting-admission.service';
@@ -437,7 +437,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   aiReady = false;
   aiJoining = false;
   aiError = '';
-  aiMessages: { role: string; text: string }[] = [];
+  aiMessages: AiChatMessage[] = [];
   private aiRequest: Subscription;
   @ViewChild('aiMessagesContainer') aiMessagesContainer: ElementRef;
 
@@ -459,44 +459,72 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   sendAiQuestion() {
     const question = this.aiInput.trim();
     if (!question || question.length > 2000 || this.aiLoading || !this.aiReady) { return; }
-    this.aiMessages.push({ role: 'user', text: question });
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      this.aiReady = false;
+      this.aiError = 'Kết nối phòng đang gián đoạn. Hãy bấm Thử kết nối lại; câu hỏi vẫn được giữ trong ô nhập.';
+      return;
+    }
+    let outgoing = this.aiMessages[this.aiMessages.length - 1];
+    if (!outgoing || outgoing.role !== 'user' || outgoing.status !== 'failed' || outgoing.text !== question) {
+      outgoing = { role: 'user', text: question, status: 'pending' };
+      this.aiMessages.push(outgoing);
+    } else outgoing.status = 'pending';
     this.aiInput = '';
     this.aiError = '';
     this.aiLoading = true;
     this.scrollAi();
     this.aiRequest = this.meetingAi.ask(this.roomId, question).subscribe({
       next: result => {
-        this.aiMessages.push({ role: 'assistant', text: result.answer });
+        outgoing.status = 'sent';
+        this.aiMessages.push({ role: 'assistant', text: result.answer, sources: result.sources || [], scope: result.scope, coverage: result.coverage });
         this.aiLoading = false;
         this.scrollAi();
       },
       error: err => {
         this.aiLoading = false;
         this.aiInput = question;
+        outgoing.status = 'failed';
         this.aiError = err.error && err.error.message
           ? err.error.message : err.status === 504
             ? 'AI phản hồi quá lâu. Vui lòng thử lại sau.'
             : 'Không thể kết nối trợ lý AI. Vui lòng thử lại.';
+        if (err.status === 401 || err.status === 403 || err.error?.code === 'MEETING_CONNECTION_REQUIRED') {
+          this.aiReady = false;
+          if (err.error?.code === 'MEETING_CONNECTION_REQUIRED')
+            this.aiError = 'Kết nối phòng bị gián đoạn. Bấm Thử kết nối lại, sau đó gửi lại câu hỏi; bạn không cần nhập lại.';
+          if (err.error?.code === 'MEETING_CONNECTION_REQUIRED' && this.ws?.readyState === WebSocket.OPEN)
+            this.ws.close();
+        }
         this.scrollAi();
       }
     });
   }
 
   prepareAiChat() {
-    if (this.aiJoining) { return; }
+    if (this.aiJoining || this.leaving) { return; }
+    this.aiReady = false;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      this.aiError = 'Đang kết nối lại phòng. Câu hỏi vẫn được giữ để bạn gửi lại khi kết nối sẵn sàng.';
+      void this.connectWebSocket();
+      return;
+    }
+    const socket = this.ws;
     this.aiJoining = true;
     this.aiError = '';
-    this.participantsService.addParticipant(this.participantId, this.roomId).subscribe({
-      next: () => {
-        this.aiReady = true;
-        this.aiJoining = false;
+    this.meetingService.getRoles(this.roomId).subscribe({
+      next: state => {
+        if (this.leaving || this.ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+        this.applyRoles(state);
+        if (!this.aiReady) this.aiError = 'Máy chủ chưa xác nhận bạn trong phòng. Hãy tham gia lại phòng để hỏi AI.';
       },
       error: err => {
+        if (this.leaving || this.ws !== socket) return;
         this.aiReady = false;
         this.aiJoining = false;
         this.aiError = err.status === 401
           ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để hỏi AI.'
-          : 'Chưa xác nhận được tham gia phòng. Hãy bấm Thử kết nối lại.';
+          : err.status === 403 ? 'Bạn chưa được xác nhận trong phòng hoặc không còn quyền tham gia. Hãy tham gia lại phòng.'
+          : 'Chưa xác nhận được kết nối phòng. Hãy bấm Thử kết nối lại.';
       }
     });
   }
@@ -1053,6 +1081,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
   private openWebSocket(ticket: string) {
     if (this.leaving) return;
+    this.aiReady = false;
+    this.aiJoining = false;
     this.chatHistoryLoaded = false;
     const socket = new WebSocket(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/signaling`);
     this.ws = socket;
@@ -1189,6 +1219,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
     this.ws.onerror = (err) => {
       if (this.leaving || this.ws !== socket) return;
+      this.aiReady = false;
       console.error('WebSocket error:', err);
       this.errorMessage = 'Lỗi kết nối WebSocket. Vui lòng kiểm tra kết nối.';
       this.cdr.detectChanges();
@@ -1196,9 +1227,12 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
     this.ws.onclose = (event) => {
       if (this.ws !== socket) return;
+      this.aiReady = false;
+      this.aiJoining = false;
       clearInterval(this.heartbeatTimer);
       clearTimeout(this.rolesRefreshTimer);
       if (this.leaving) return;
+      if (this.isAiOpen) this.aiError = 'Mất kết nối phòng. Hãy chờ kết nối lại hoặc bấm Thử kết nối lại để tiếp tục hỏi AI.';
       this.rolesError = 'Mất kết nối phòng. Đang kết nối lại…';
       this.rolesLoading = false;
       if (event.code === 1008) {
@@ -1619,8 +1653,12 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
   refreshRoles(): void {
     if (this.leaving) return;
-    this.meetingService.getRoles(this.roomId).subscribe(state => this.applyRoles(state), err => {
-      if (this.leaving) return;
+    const socket = this.ws;
+    this.meetingService.getRoles(this.roomId).subscribe(state => {
+      if (this.ws === socket && socket?.readyState === WebSocket.OPEN) this.applyRoles(state);
+    }, err => {
+      if (this.leaving || this.ws !== socket) return;
+      if (err.status === 401 || err.status === 403) this.aiReady = false;
       this.rolesLoading = false;
       this.rolesError = err.error?.message || (err.status === 404
         ? 'API danh sách thành viên chưa sẵn sàng. Hãy kiểm tra phiên bản backend đang chạy.'
@@ -1699,7 +1737,9 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     this.roles = state;
     this.rolesError = '';
     this.rolesLoading = false;
-    if (!state.ended && !this.aiReady && !this.aiJoining) this.prepareAiChat();
+    this.aiReady = !state.ended && members.has(this.participantId) && this.ws?.readyState === WebSocket.OPEN;
+    this.aiJoining = false;
+    if (this.aiReady && this.aiError.includes('kết nối')) this.aiError = '';
     const current = this.roleLabel(this.participantId);
     if (previous !== current && current) this.toast.info('Vai trò hiện tại của bạn là ' + current + '.');
     if (state.ended) {
@@ -1829,6 +1869,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
   private cleanupRoom(): void {
     this.leaving = true;
+    this.aiReady = false;
+    this.aiJoining = false;
     this.turnProbeAbort?.abort(); this.turnProbeAbort = null;
     this.routeTimers.forEach(timer => clearTimeout(timer)); this.routeTimers.clear(); this.peerRoutes.clear();
     this.retryingPeers.clear();

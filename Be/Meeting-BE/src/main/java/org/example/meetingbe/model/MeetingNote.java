@@ -6,7 +6,7 @@ import org.hibernate.annotations.ColumnDefault;
 import java.time.Instant;
 
 @Entity
-@Table(indexes = @Index(name = "idx_meeting_note_room_author", columnList = "meeting_id, author_id"))
+@Table(name = "meeting_note", indexes = @Index(name = "idx_meeting_note_room_author", columnList = "meeting_id, author_id"))
 public class MeetingNote {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

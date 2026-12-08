@@ -15,6 +15,12 @@ describe('MeetingAiService request deadline', () => {
     http = TestBed.inject(HttpTestingController);
   });
   afterEach(() => http.verify());
+  it('sends the previous question so a note-related follow-up can be resolved', () => {
+    service.ask('room', 'Câu hỏi tôi hỏi có trong ghi chú', 'Ngày chốt tài liệu?').subscribe();
+    const request = http.expectOne('/api/meeting/rooms/room/ai-chat');
+    expect(request.request.body).toEqual({ question: 'Câu hỏi tôi hỏi có trong ghi chú', previousQuestion: 'Ngày chốt tài liệu?' });
+    request.flush({ answer: 'Theo ghi chú của bạn…' });
+  });
   it('cancels a stalled request and returns a clear timeout without retry', fakeAsync(() => {
     let failure: any;
     service.ask('room', 'hello').subscribe(() => fail('unexpected success'), err => failure = err);
