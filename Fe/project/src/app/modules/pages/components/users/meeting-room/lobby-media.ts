@@ -39,7 +39,13 @@ export class LobbyMedia {
     this.removeTracks(kind);
     if (!enabled) { this.changed(); return Promise.resolve(); }
     const id = kind === 'video' ? this.cameraId : this.microphoneId;
-    const constraint = id ? { deviceId: { exact: id } } : true;
+    const device = id ? { deviceId: { exact: id } } : {};
+    // Reused for preview, room entry, camera toggles and device switching.
+    const constraint = kind === 'video' ? {
+      ...device,
+      width: { ideal: 1280, max: 1280 },
+      height: { ideal: 720, max: 720 }
+    } : id ? device : true;
     const capture = async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('MediaNotSupported');

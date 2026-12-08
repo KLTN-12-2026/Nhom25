@@ -49,6 +49,9 @@ describe('LobbyMedia local capture lifecycle', () => {
     expect(capture).not.toHaveBeenCalled();
     capture.and.returnValue(Promise.resolve(video()));
     await media.setEnabled('video', true);
-    expect(capture).toHaveBeenCalledWith({ video: { deviceId: { exact: 'chosen-camera' } }, audio: false });
+    expect(capture).toHaveBeenCalledWith({ video: {
+      deviceId: { exact: 'chosen-camera' },
+      width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }
+    }, audio: false });
   });
 });
