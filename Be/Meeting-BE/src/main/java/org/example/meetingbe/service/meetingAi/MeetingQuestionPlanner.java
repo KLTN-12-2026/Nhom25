@@ -8,6 +8,9 @@ import java.util.regex.*;
 
 /** Cheap deterministic routing before any note retrieval or model call. */
 public final class MeetingQuestionPlanner {
+    private static final Pattern CURRENT_ROOM = Pattern.compile(
+            "\\b(?:cuoc hop hien tai|phong hien tai|cuoc hop hien gio|phong nay|cuoc hop nay|dang hop)\\b");
+
     public enum Intent { CLOCK, HELP, LOOKUP, SUMMARY, ANALYSIS, PLAN, TASKS, TASK_EDIT, TASK_SAVE }
     public enum Scope { CURRENT, TODAY, YESTERDAY, THIS_WEEK, LAST_WEEK, HISTORY, PREVIOUS, DATE }
     public record Plan(Intent intent, Scope scope, LocalDate from, LocalDate until, String search, String clarification) {}
@@ -46,7 +49,9 @@ public final class MeetingQuestionPlanner {
                 : has(text, "trich xuat", "liet ke cong viec", "liet ke cac cong viec", "tach cong viec", "rut ra cong viec", "danh sach cong viec", "viec chua xong", "viec chua hoan thanh") ? Intent.TASKS
                 : has(text, "lap ke hoach", "de xuat", "goi y ke hoach", "nen lam gi", "uu tien") ? Intent.PLAN
                 : has(text, "phan tich", "so sanh", "mau thuan", "rui ro", "danh gia") ? Intent.ANALYSIS
-                : listNotes || has(text, "tom tat", "tong hop", "noi dung", "da ban", "nhung viec", "cong viec con lai", "su kien gi", "su kien nao", "co gi dien ra", "dien ra nhung gi", "da lam gi") ? Intent.SUMMARY
+                : listNotes || has(text, "tom tat", "tong hop", "noi dung", "da ban", "nhung viec", "cong viec con lai",
+                        "su kien gi", "su kien nao", "co gi dien ra", "dien ra nhung gi", "da lam gi",
+                        "hop gi", "hop ve gi", "thao luan gi", "da ghi gi", "ghi chu gi") ? Intent.SUMMARY
                 : Intent.LOOKUP;
         if (intent == Intent.HELP) return new Plan(intent, Scope.CURRENT, null, null, question, "");
         // Dates in a draft edit are values to change, not a new retrieval period.
@@ -54,7 +59,8 @@ public final class MeetingQuestionPlanner {
             return previous==null ? new Plan(intent,Scope.CURRENT,null,null,question,"")
                     : new Plan(intent,previous.scope(),previous.from(),previous.until(),previous.search(),"");
         }
-        boolean explicitCurrent = has(text, "cuoc hop hien tai", "phong hien tai", "cuoc hop hien gio", "phong nay", "cuoc hop nay", "dang hop");
+        Matcher currentRoom = CURRENT_ROOM.matcher(text);
+        boolean explicitCurrent = currentRoom.find();
         Scope scope = explicitCurrent ? Scope.CURRENT
                 : has(text, "hom qua") ? Scope.YESTERDAY
                 : has(text, "tuan truoc") ? Scope.LAST_WEEK
@@ -83,7 +89,7 @@ public final class MeetingQuestionPlanner {
         boolean followUp = isFollowUp(question);
         boolean scopeOnly = text.replaceAll("\\b(vay|con|trong|cuoc|hop|hien|gio|tai|nay|thi|sao|o|the)\\b", " ")
                 .replaceAll("[^\\p{L}\\p{N}]", "").isBlank();
-        String search = question;
+        String search = intent == Intent.LOOKUP && explicitCurrent ? currentRoom.replaceAll(" ") : question;
         if (explicitCurrent && followUp && scopeOnly && previous != null && intent == Intent.LOOKUP) {
             intent = previous.intent() == Intent.HELP ? Intent.SUMMARY : previous.intent();
             search = previous.intent() == Intent.LOOKUP ? previous.search() : question;
@@ -110,7 +116,7 @@ public final class MeetingQuestionPlanner {
                 " o dau ", " bam dau ", " o muc nao ", " la gi ", " dung de lam gi ",
                 " lam duoc gi ", " ho tro gi ", " quyen loi gi ", " gioi han ", " toi da ");
         boolean application = has(words, " dtu meet ", " dtumeet ", " ung dung nay ");
-        if (application && (instruction || has(words, " tinh nang ", " chuc nang ", " gioi thieu "))) return true;
+        if (application && (instruction || has(words, " tinh nang ", " chuc nang ", " gioi thieu ", " lam gi "))) return true;
 
         boolean feature = has(words, " dang ky ", " dang nhap ", " mat khau ", " otp ",
                 " ho so ", " tao phong ", " tao cuoc hop ", " tham gia ", " len lich ", " len ke hoach truoc ",

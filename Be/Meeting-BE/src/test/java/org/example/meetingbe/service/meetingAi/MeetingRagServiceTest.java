@@ -49,7 +49,8 @@ class MeetingRagServiceTest {
         verify(notes).findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any());
     }
     @Test void productQuestionsUseProjectKnowledgeWithoutQueryingNotes() {
-        var questions = List.of("DTU MEET có tính năng gì?", "Điểm thưởng là gì?", "Chuyen host the nao?");
+        var questions = List.of("DTU MEET có tính năng gì?", "Điểm thưởng là gì?", "Chuyen host the nao?",
+                "DTU MEET làm gì?", "Hướng dẫn đổi mật khẩu trong DTU MEET");
         doReturn("Hướng dẫn sử dụng DTU MEET.").when(ai).answerRag(anyString(), any());
 
         for (String question : questions) {
@@ -104,6 +105,62 @@ class MeetingRagServiceTest {
         verify(ai).answerRag(eq(question), context.capture());
         assertEquals("LOOKUP", context.getValue().intent());
         assertEquals(reply.sources(), context.getValue().sources());
+    }
+    @Test void shortRecapQuestionUsesYesterdayNotesWithoutRequiringMatchingKeywords() {
+        var from = today.minusDays(1).atStartOfDay();
+        var until = today.atStartOfDay();
+        when(notes.findAiNotes(eq(2L), isNull(), isNull(), eq(from), eq(until), any()))
+                .thenReturn(List.of(note(14L, 4L, "Kiểm thử", "previous", "An chuẩn bị ba kịch bản kiểm thử.")));
+
+        var reply = rag.answer(2L, room, "Hôm qua họp gì?");
+
+        assertTrue(reply.generated());
+        assertEquals(14L, reply.sources().get(0).noteId());
+        verify(notes).findAiNotes(eq(2L), isNull(), isNull(), eq(from), eq(until), any());
+    }
+    @Test void emptyRoomNotesGiveConcreteInstructionsWithoutCallingGemini() {
+        when(notes.findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any()))
+                .thenReturn(List.of(note(14L, "  ")));
+
+        var reply = rag.answer(2L, room, "Tóm tắt cuộc họp hiện tại");
+
+        assertFalse(reply.generated());
+        assertTrue(reply.sources().isEmpty());
+        assertTrue(reply.answer().contains("Chưa có ghi chú cá nhân"));
+        assertTrue(reply.answer().contains("Lưu ghi chú"));
+        verifyNoInteractions(ai);
+    }
+    @Test void roomLookupUsesPersonalRoomNotesWhenQuestionUsesDifferentWords() {
+        when(notes.findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any()))
+                .thenReturn(List.of(note(14L, "Gửi tài liệu đến giảng viên vào thứ Sáu.")));
+        String question = "Trong cuộc họp hiện tại, hạn nộp là lúc nào?";
+
+        var reply = rag.answer(2L, room, question);
+
+        assertTrue(reply.generated());
+        assertTrue(reply.coverage().contains("từ khóa chưa khớp"));
+        assertEquals(List.of(14L), reply.sources().stream().map(MeetingRagService.Source::noteId).toList());
+        verify(notes).findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any());
+        verifyNoMoreInteractions(notes);
+    }
+    @Test void roomLookupPrefersMatchingExcerptsToUnmatchedOnes() {
+        when(notes.findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any()))
+                .thenReturn(List.of(note(14L, "An chuẩn bị kiểm thử."), note(15L, "Hạn nộp là thứ Sáu.")));
+
+        var reply = rag.answer(2L, room, "Trong cuộc họp này, hạn nộp là lúc nào?");
+
+        assertEquals(List.of(15L), reply.sources().stream().map(MeetingRagService.Source::noteId).toList());
+    }
+    @Test void historyLookupWithNoMatchDoesNotSendUnrelatedNotesToGemini() {
+        when(notes.findAiNotes(eq(2L), isNull(), isNull(), isNull(), isNull(), any()))
+                .thenReturn(List.of(note(14L, "An chuẩn bị kiểm thử.")));
+
+        var reply = rag.answer(2L, room, "Hạn nộp là lúc nào?");
+
+        assertFalse(reply.generated());
+        assertTrue(reply.sources().isEmpty());
+        assertTrue(reply.answer().contains("Có ghi chú cá nhân trong phạm vi này"));
+        verifyNoInteractions(ai);
     }
     @Test void requestForAllPersonalNotesUsesHistorySummary() {
         when(notes.findAiNotes(eq(2L), isNull(), isNull(), isNull(), isNull(), any()))

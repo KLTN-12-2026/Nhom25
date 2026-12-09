@@ -44,7 +44,7 @@ public class MeetingRagService {
     public record Reply(String answer, List<Source> sources, String scope, String coverage, boolean generated) {}
     private record Session(Plan plan, List<Turn> turns, Memory memory, List<Source> sources, MeetingTaskDraft tasks) {}
     private record Ranked(MeetingNoteRepository.AiNote note, String excerpt, int score) {}
-    private record Retrieval(List<Source> sources, boolean complete) {}
+    private record Retrieval(List<Source> sources, boolean complete, boolean hasNotes, boolean usedRoomNotes) {}
     private final Cache<Key, Session> sessions = Caffeine.newBuilder().maximumSize(1000)
             .expireAfterAccess(Duration.ofMinutes(30)).build();
     @org.springframework.beans.factory.annotation.Autowired
@@ -75,19 +75,25 @@ public class MeetingRagService {
             return new Reply(answer, List.of(), "Thời gian hệ thống", "Không dùng ghi chú để xác định ngày hiện tại", false);
         }
         boolean help = plan.intent() == Intent.HELP;
-        Retrieval retrieval = help ? new Retrieval(List.of(), true) : retrieve(userId, room.getId(), plan);
+        Retrieval retrieval = help ? new Retrieval(List.of(), true, false, false) : retrieve(userId, room.getId(), plan);
         List<Source> sources = retrieval.sources();
         boolean complete = retrieval.complete();
         String coverage = help ? "Tài liệu hướng dẫn DTU MEET"
+                : retrieval.usedRoomNotes() ? "Đối chiếu các đoạn ghi chú trong phòng hiện tại khi từ khóa chưa khớp"
                 : complete ? "Đã đối chiếu các ghi chú phù hợp trong phạm vi đã chọn"
                 : "Phạm vi vượt giới hạn một yêu cầu; chưa đại diện toàn bộ ghi chú";
         Reply result;
         MeetingTaskDraft tasks=MeetingTaskDraft.empty();
         if (sources.isEmpty() && !help) {
-            String suggestion = plan.scope() == Scope.HISTORY ? " Bạn có thể hỏi rõ hơn về chủ đề."
-                    : " Bạn có thể nêu rõ chủ đề hoặc yêu cầu tìm trong lịch sử các cuộc họp.";
-            result = new Reply("Chưa tìm thấy nội dung phù hợp trong ghi chú đã lưu thuộc phạm vi: " + label
-                    + "." + suggestion, List.of(), label, coverage, false);
+            if (retrieval.hasNotes()) {
+                return new Reply("Có ghi chú cá nhân trong phạm vi này nhưng chưa tìm được đoạn khớp câu hỏi. "
+                        + "Hãy dùng từ khóa có trong ghi chú hoặc yêu cầu tóm tắt phạm vi đó.",
+                        List.of(), label, "Chưa có đoạn ghi chú khớp câu hỏi", false);
+            }
+            return new Reply("Chưa có ghi chú cá nhân đã lưu có nội dung trong phạm vi này. "
+                    + "Để thử trong phòng này, mở Ghi chú, nhập nội dung, bấm Lưu ghi chú rồi hỏi “Tóm tắt cuộc họp hiện tại”. "
+                    + "Bạn cũng có thể hỏi “Hướng dẫn đổi mật khẩu trong DTU MEET”.",
+                    List.of(), label, "Chưa có ghi chú làm nguồn", false);
         } else if (!complete && plan.intent() != Intent.LOOKUP)
             result = new Reply("Phạm vi ghi chú quá lớn để tổng hợp đầy đủ trong một yêu cầu. Hãy chọn cuộc họp hoặc khoảng thời gian hẹp hơn; tôi chưa tạo bản tổng hợp toàn bộ.", List.of(), label, coverage, false);
         else {
@@ -125,7 +131,7 @@ public class MeetingRagService {
         Long exclude = plan.scope() == Scope.PREVIOUS ? roomId : null;
         if (exclude != null) {
             var latest = notes.findAiNotes(userId, null, exclude, null, null, PageRequest.of(0, 1));
-            if (latest.isEmpty()) return new Retrieval(List.of(), true);
+            if (latest.isEmpty()) return new Retrieval(List.of(), true, false, false);
             roomFilter = latest.get(0).getMeetingId();
         }
         LocalDateTime from = plan.from() == null ? null : plan.from().atStartOfDay();
@@ -134,12 +140,16 @@ public class MeetingRagService {
         int sourceLimit = lookup ? LOOKUP_SOURCES : 24;
         int pageSize = lookup ? NOTE_PAGE_SIZE : NOTE_PAGE_SIZE + 1;
         Set<String> searchTerms = lookup ? terms(plan.search()) : Set.of();
+        boolean allowRoomNotes = plan.scope() == Scope.CURRENT && !searchTerms.isEmpty();
         List<Ranked> chunks = new ArrayList<>();
         boolean complete = true;
+        boolean hasNotes = false;
         for (int page = 0; ; page++) {
             var candidates = notes.findAiNotes(userId, roomFilter, exclude, from, until, PageRequest.of(page, pageSize));
             int count = Math.min(candidates.size(), NOTE_PAGE_SIZE);
-            for (var note : candidates.subList(0, count)) collectChunks(note, searchTerms, lookup, chunks);
+            for (var note : candidates.subList(0, count)) {
+                if (collectChunks(note, searchTerms, allowRoomNotes, chunks)) hasNotes = true;
+            }
             if (!lookup) {
                 complete = candidates.size() <= NOTE_PAGE_SIZE;
                 break;
@@ -149,6 +159,9 @@ public class MeetingRagService {
             if (chunks.size() > sourceLimit + 1) chunks.subList(sourceLimit + 1, chunks.size()).clear();
             if (candidates.size() < pageSize) break;
         }
+        // Keep unmatched excerpts only when the user selected the current room and no keyword matched.
+        boolean usedRoomNotes = allowRoomNotes && !chunks.isEmpty() && chunks.get(0).score() == 0;
+        if (allowRoomNotes && !usedRoomNotes) chunks.removeIf(chunk -> chunk.score() == 0);
         List<Source> sources = new ArrayList<>();
         int used = 0;
         for (var chunk : chunks) {
@@ -161,24 +174,28 @@ public class MeetingRagService {
             sources.add(new Source("N" + (sources.size() + 1), note.getNoteId(), note.getMeetingId(), note.getRoomCode(),
                     Objects.toString(note.getMeetingTitle(), ""), note.getMeetingStartedAt(), note.getUpdatedAt(), chunk.excerpt()));
         }
-        return new Retrieval(List.copyOf(sources), complete);
+        return new Retrieval(List.copyOf(sources), complete, hasNotes, usedRoomNotes);
     }
-    private static void collectChunks(MeetingNoteRepository.AiNote note, Set<String> searchTerms, boolean lookup, List<Ranked> chunks) {
+    private static boolean collectChunks(MeetingNoteRepository.AiNote note, Set<String> searchTerms,
+                                         boolean allowRoomNotes, List<Ranked> chunks) {
         String content = Objects.toString(note.getContent(), "");
-        String title = Objects.toString(note.getMeetingTitle(), "");
+        if (content.isBlank()) return false;
+        // All excerpts in the current room share its title, so only score the note content there.
+        String title = allowRoomNotes ? "" : Objects.toString(note.getMeetingTitle(), "");
         for (int start = 0; start < content.length(); start += CHUNK) {
             int end = Math.min(content.length(), start + CHUNK);
             String excerpt = content.substring(start, end);
             if (excerpt.isBlank()) continue;
             int score = 0;
-            if (lookup && !searchTerms.isEmpty()) {
+            if (!searchTerms.isEmpty()) {
                 Set<String> found = terms(excerpt + " " + title);
                 found.retainAll(searchTerms);
-                if (found.isEmpty()) continue;
+                if (found.isEmpty() && !allowRoomNotes) continue;
                 score = found.size();
             }
             chunks.add(new Ranked(note, excerpt, score));
         }
+        return true;
     }
     private static Memory refreshedMemory(Memory previous, List<Source> sources, boolean continuing, boolean unchanged) {
         Set<Long> available = new HashSet<>(); sources.forEach(source -> available.add(source.noteId()));
