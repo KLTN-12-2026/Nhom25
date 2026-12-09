@@ -14,11 +14,17 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.regex.Pattern;
 
 @Service
 public class MeetingAiService {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MeetingAiService.class);
     public static final String REFUSAL = "Tôi chỉ hỗ trợ câu hỏi về DTU MEET hoặc nội dung có trong ghi chú cá nhân đã lưu của bạn.";
+    private static final String APP_PATH = "(?:https?://[^\\s/()<>`]+)?/?(?:pages|auth|api)/[\\w/?#%=&+-]+(?:\\.[\\w/?#%=&+-]+)*";
+    private static final Pattern APP_LINK = Pattern.compile("\\[([^\\]\\r\\n]+)]\\(" + APP_PATH + "\\)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern APP_PATH_IN_ANSWER = Pattern.compile(
+            "[ \\t]*(?:\\(\\s*`?" + APP_PATH + "`?\\s*\\)|`" + APP_PATH + "`|<" + APP_PATH + ">|" + APP_PATH + ")",
+            Pattern.CASE_INSENSITIVE);
     private final ObjectMapper mapper;
     private final String key, model, knowledge;
     private final HttpClient client;
@@ -66,6 +72,11 @@ public class MeetingAiService {
         var citations = java.util.regex.Pattern.compile("\\[(N[0-9]+)\\]").matcher(answer);
         while (citations.find()) if (!allowed.contains(citations.group(1)))
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI trả nguồn không hợp lệ. Vui lòng thử lại với phạm vi rõ hơn.");
+        if (MeetingQuestionPlanner.Intent.HELP.name().equals(context.intent())) {
+            String labelsOnly = APP_LINK.matcher(answer).replaceAll("$1");
+            String guidance = APP_PATH_IN_ANSWER.matcher(labelsOnly).replaceAll("").strip();
+            return guidance.isEmpty() ? "Bạn muốn được hướng dẫn thao tác nào trong DTU MEET?" : guidance;
+        }
         return answer;
     }
     private String requestAnswer(Map<String, Object> input) {
@@ -94,6 +105,8 @@ public class MeetingAiService {
                 Bạn là trợ lý DTU MEET, trả lời lưu loát bằng tiếng Việt, ngắn gọn nhưng đủ nội dung.
                 PHẠM VI VÀ NGUỒN:
                 - Hướng dẫn nút/menu/tính năng DTU MEET chỉ dựa trên TÀI LIỆU DỰ ÁN. Không coi ghi chú là đặc tả phần mềm đã triển khai.
+                - HELP: câu hỏi về DTU MEET thuộc phạm vi, kể cả viết tắt, không dấu hoặc sai chính tả nhẹ. Hướng dẫn theo các bước đã được tài liệu xác nhận. Nếu tài liệu chưa xác nhận tính năng, nói rõ giới hạn. Không cần nguồn [N] cho thông tin trong tài liệu dự án.
+                - Khi hướng dẫn dùng DTU MEET, chỉ nêu tên màn hình, mục trong menu và nút bấm hiển thị cho người dùng. Không đưa URL, đường dẫn nội bộ, đường dẫn API hoặc tên tệp mã nguồn vào câu trả lời.
                 - Truy vấn dữ kiện, tóm tắt, phân tích và đề xuất kế hoạch dựa trên ghi chú cá nhân được cung cấp đều thuộc phạm vi, dù chủ đề ghi chú không nói về DTU MEET.
                 - Nếu có retrieval: ngày/giờ hiện tại lấy từ currentDate/currentTime/timeZone; cuộc họp đang tham gia lấy từ currentMeetingId/currentMeetingTitle.
                 - intent và scope do backend xác định. Chỉ dùng sources trong phạm vi đó để trả dữ kiện; không kéo ghi chú của phạm vi cũ từ conversation sang làm bằng chứng.

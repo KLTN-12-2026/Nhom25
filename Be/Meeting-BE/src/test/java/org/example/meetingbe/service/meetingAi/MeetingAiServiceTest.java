@@ -49,6 +49,29 @@ class MeetingAiServiceTest {
             }
         }
     }
+    @Test void featureHelpUsesMenuLabelsWithoutExposingAppPaths() throws Exception {
+        var mapper = new ObjectMapper();
+        String answer = """
+                Mở Điểm thưởng (/pages/components/rewards).
+                Chọn [Thông tin cá nhân](https://meet.example/pages/components/user-info).
+                Sau đó chọn Đổi mật khẩu (`/pages/components/account-password`).
+                Đăng nhập ở mục Đăng nhập /auth/login.
+                """;
+        String output = mapper.writeValueAsString(java.util.Map.of("inScope", true, "answer", answer));
+        String body = mapper.writeValueAsString(java.util.Map.of("candidates", java.util.List.of(
+                java.util.Map.of("finishReason", "STOP", "content", java.util.Map.of("parts", java.util.List.of(
+                        java.util.Map.of("text", output)))))));
+        var context = new MeetingRagService.Context("2026-12-08", "09:00", "Asia/Ho_Chi_Minh", 2L,
+                "Tiến độ", "HELP", "Hướng dẫn DTU MEET", "", "", java.util.List.of(), java.util.List.of(), true);
+        try (var fixture = new Provider(200, body, 0)) {
+            assertEquals("""
+                    Mở Điểm thưởng.
+                    Chọn Thông tin cá nhân.
+                    Sau đó chọn Đổi mật khẩu.
+                    Đăng nhập ở mục Đăng nhập.
+                    """.strip(), fixture.service.answerRag("Tôi mở các mục này ở đâu?", context));
+        }
+    }
     @Test void naturalQuestionsAndFollowUpsKeepSavedAndHistoricalNotesInProviderPayload() throws Exception {
         String response = "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"{\\\"inScope\\\":true,\\\"answer\\\":\\\"Theo ghi chú của bạn, ngày 07/12/2026.\\\"}\"}]}}]}";
         try (var fixture = new Provider(200, response, 0)) {

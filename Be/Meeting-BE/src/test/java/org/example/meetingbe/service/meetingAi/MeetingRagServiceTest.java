@@ -3,8 +3,10 @@ import org.example.meetingbe.model.Meeting;
 import org.example.meetingbe.repository.MeetingNoteRepository;
 import org.junit.jupiter.api.*;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.PageRequest;
 import java.time.*;
 import java.util.*;
+import java.util.stream.LongStream;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -19,11 +21,14 @@ class MeetingRagServiceTest {
         when(ai.answerRag(anyString(), any())).thenReturn("Theo ghi chú [N1].");
     }
     MeetingNoteRepository.AiNote note(long id, String content) {
+        return note(id, 5L, "Hiện tại", "current", content);
+    }
+    MeetingNoteRepository.AiNote note(long id, long meetingId, String title, String code, String content) {
         return new MeetingNoteRepository.AiNote() {
             public Long getNoteId() { return id; }
-            public Long getMeetingId() { return 5L; }
-            public String getRoomCode() { return "current"; }
-            public String getMeetingTitle() { return "Hiện tại"; }
+            public Long getMeetingId() { return meetingId; }
+            public String getRoomCode() { return code; }
+            public String getMeetingTitle() { return title; }
             public LocalDateTime getMeetingStartedAt() { return today.atTime(9,0); }
             public Instant getUpdatedAt() { return Instant.parse("2026-12-08T02:00:00Z"); }
             public String getContent() { return content; }
@@ -42,6 +47,76 @@ class MeetingRagServiceTest {
         verify(ai).answerRag(anyString(), context.capture());
         assertEquals("2026-12-08", context.getValue().currentDate());
         verify(notes).findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any());
+    }
+    @Test void productQuestionsUseProjectKnowledgeWithoutQueryingNotes() {
+        var questions = List.of("DTU MEET có tính năng gì?", "Điểm thưởng là gì?", "Chuyen host the nao?");
+        doReturn("Hướng dẫn sử dụng DTU MEET.").when(ai).answerRag(anyString(), any());
+
+        for (String question : questions) {
+            var reply = rag.answer(2L, room, question);
+            assertTrue(reply.generated(), question);
+            assertTrue(reply.sources().isEmpty(), question);
+            assertEquals("Hướng dẫn sử dụng DTU MEET.", reply.answer(), question);
+        }
+
+        verifyNoInteractions(notes);
+        var contexts = ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai, times(questions.size())).answerRag(anyString(), contexts.capture());
+        for (var context : contexts.getAllValues()) {
+            assertEquals("HELP", context.intent());
+            assertTrue(context.sources().isEmpty());
+        }
+    }
+    @Test void naturalQuestionFindsAMatchingNoteOnALaterPageOfPersonalHistory() {
+        var firstPage = LongStream.rangeClosed(1, 200)
+                .mapToObj(id -> note(id, "Bình phụ trách kiểm thử."))
+                .toList();
+        String historicalContent = "Ngô Quyền đánh tan quân Nam Hán vào năm 938.";
+        var olderNote = note(201L, 4L, "Lịch sử", "previous", historicalContent);
+        var firstRequest = PageRequest.of(0, 200);
+        var secondRequest = PageRequest.of(1, 200);
+        when(notes.findAiNotes(2L, null, null, null, null, firstRequest)).thenReturn(firstPage);
+        when(notes.findAiNotes(2L, null, null, null, null, secondRequest)).thenReturn(List.of(olderNote));
+
+        var reply = rag.answer(2L, room, "Vua Ngo Quyen danh tan quan Nam Han vao nam nao?");
+
+        assertTrue(reply.generated());
+        assertEquals(List.of(201L), reply.sources().stream().map(MeetingRagService.Source::noteId).toList());
+        assertEquals(4L, reply.sources().get(0).meetingId());
+        assertEquals(historicalContent, reply.sources().get(0).excerpt());
+        verify(notes).findAiNotes(2L, null, null, null, null, firstRequest);
+        verify(notes).findAiNotes(2L, null, null, null, null, secondRequest);
+        verifyNoMoreInteractions(notes);
+    }
+    @Test void noteQuestionWithProductTermsUsesOnlyRequestingAuthorsNotesInExplicitRoom() {
+        when(notes.findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any()))
+                .thenReturn(List.of(note(11L, "An kiểm thử chức năng đăng nhập DTU MEET.")));
+        String question = "Theo ghi chú của tôi trong cuộc họp hiện tại, ai kiểm thử đăng nhập DTU MEET?";
+
+        var reply = rag.answer(2L, room, question);
+
+        assertTrue(reply.generated());
+        assertEquals("Cuộc họp hiện tại", reply.scope());
+        assertEquals(List.of(11L), reply.sources().stream().map(MeetingRagService.Source::noteId).toList());
+        verify(notes).findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any());
+        verifyNoMoreInteractions(notes);
+        var context = ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai).answerRag(eq(question), context.capture());
+        assertEquals("LOOKUP", context.getValue().intent());
+        assertEquals(reply.sources(), context.getValue().sources());
+    }
+    @Test void requestForAllPersonalNotesUsesHistorySummary() {
+        when(notes.findAiNotes(eq(2L), isNull(), isNull(), isNull(), isNull(), any()))
+                .thenReturn(List.of(note(1L, "Chốt tài liệu."), note(2L, 4L, "Họp tiến độ", "previous", "Kiểm thử AI.")));
+
+        var reply = rag.answer(2L, room, "Liệt kê tất cả ghi chú của tôi");
+
+        assertTrue(reply.generated());
+        assertEquals(List.of(1L, 2L), reply.sources().stream().map(MeetingRagService.Source::noteId).toList());
+        var context = ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai).answerRag(anyString(), context.capture());
+        assertEquals("SUMMARY", context.getValue().intent());
+        verify(notes).findAiNotes(eq(2L), isNull(), isNull(), isNull(), isNull(), any());
     }
     @Test void todayFiltersMeetingDatesBeforeRetrieval() {
         rag.answer(2L, room, "Các cuộc họp hôm nay có nội dung gì?");
@@ -71,7 +146,9 @@ class MeetingRagServiceTest {
             .thenReturn(List.of(note(1,"Thanh toán giao cho Minh.")));
         rag.answer(2L,room,"Tóm tắt tất cả lịch sử ghi chú");
         rag.answer(3L,room,"Thêm chi tiết");
-        verify(notes).findAiNotes(eq(3L),eq(5L),isNull(),isNull(),isNull(),any());
+        verify(notes).findAiNotes(eq(3L),isNull(),isNull(),isNull(),isNull(),any());
+        verify(ai).answerRag(eq("Tóm tắt tất cả lịch sử ghi chú"), any());
+        verifyNoMoreInteractions(ai);
     }
     @Test void plannerDistinguishesTaskModesAndPluralHistory() {
         var plan = MeetingQuestionPlanner.resolve("Đề xuất kế hoạch tuần này",null,today);

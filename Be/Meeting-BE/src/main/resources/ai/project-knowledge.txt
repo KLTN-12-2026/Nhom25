@@ -1,8 +1,48 @@
-DTU MEET là hệ thống họp trực tuyến dành cho admin và user.
-Chức năng: đăng ký, đăng nhập, đăng nhập Google, thông tin cá nhân, tạo phòng, tham gia qua mã hoặc liên kết, lên lịch và lịch sử họp.
-Trong phòng họp có bật/tắt camera và microphone, chia sẻ màn hình, chat với thành viên, sao chép liên kết mời và rời phòng.
-Ghi hình trong phòng được tải về thiết bị. Tóm tắt AI cho phép tải bản ghi lên để tạo bản chép lời và tóm tắt.
-Trợ lý AI là cuộc trò chuyện riêng của người hỏi, không gửi cho thành viên khác. Trợ lý chưa nghe trực tiếp âm thanh hay đọc nội dung cuộc họp.
-Admin có trang quản lý người dùng, liên hệ và thống kê. Hệ thống có trang thanh toán và liên hệ.
-Frontend dùng Angular, backend Spring Boot, cơ sở dữ liệu MySQL, phòng họp dùng WebRTC và WebSocket. AI dùng Gemini qua backend.
-Chưa có thông tin xác nhận về giá gói, giới hạn người tham gia, SLA hoặc chính sách thanh toán cụ thể.
+DTU MEET – HƯỚNG DẪN CHỨC NĂNG
+DTU MEET là hệ thống họp trực tuyến cho người dùng và quản trị viên. Hướng dẫn thao tác bằng tiếng Việt theo thứ tự, dùng tên nút và màn hình dưới đây. Câu hỏi về ứng dụng vẫn thuộc phạm vi trợ giúp khi viết tắt, thiếu dấu hoặc có lỗi chính tả nhẹ. Nếu tài liệu chưa xác nhận thao tác hoặc tính năng, nêu rõ giới hạn và gợi ý chức năng gần nhất đã có.
+
+ĐĂNG KÝ, ĐĂNG NHẬP VÀ MẬT KHẨU
+- Mở Đăng ký, nhập tên tài khoản, Gmail, mật khẩu và nhập lại mật khẩu, rồi chọn Đăng ký. Tên tài khoản dài ít nhất 6 ký tự, mật khẩu ít nhất 8 ký tự. Cả hai chỉ dùng chữ cái tiếng Anh và chữ số, có ít nhất một chữ thường và một chữ số.
+- Mở Đăng nhập, nhập email hoặc tên tài khoản và mật khẩu, hoặc chọn đăng nhập bằng Google.
+- Nếu quên mật khẩu, từ màn hình đăng nhập chọn Quên mật khẩu, nhập Gmail đã đăng ký, xác minh OTP 4 số gửi qua email, sau đó nhập và xác nhận mật khẩu mới. Mật khẩu mới có ít nhất 8 ký tự, chỉ gồm chữ cái tiếng Anh và chữ số, có ít nhất một chữ thường và một chữ số. Hoàn tất thì đăng nhập lại.
+- Khi đang đăng nhập, mở menu tài khoản → Đổi mật khẩu, hoặc Thông tin cá nhân → Bảo mật — Đổi mật khẩu. Nhập mật khẩu hiện tại, mật khẩu mới và xác nhận. Mật khẩu mới cần 8–64 ký tự, tối đa 72 byte UTF-8, khác mật khẩu hiện tại và có thể dùng ký tự đặc biệt.
+- Chọn Tiếp tục — Gửi OTP, nhập mã 6 số gửi đến email đang lưu và chọn Xác nhận đổi mật khẩu. Mã có hiệu lực 5 phút, gửi lại sau 60 giây sẽ thay mã cũ. Thành công sẽ đăng xuất các phiên cũ, sau đó đăng nhập lại. Tài khoản đăng nhập bằng Google đổi mật khẩu tại Google. Tài khoản bị khóa cần Admin mở khóa.
+
+HỒ SƠ CÁ NHÂN
+- Trong menu tài khoản, chọn Thông tin cá nhân, sửa họ tên, email, giới tính, địa chỉ, ngày sinh, số điện thoại hoặc chọn ảnh đại diện rồi bấm Xác nhận.
+
+TẠO, THAM GIA VÀ LÊN LỊCH HỌP
+- Tại Trang chủ, chọn Tạo cuộc họp mới, nhập tiêu đề rồi chọn Tạo phòng.
+- Tại Trang chủ, chọn Tham gia cuộc họp, dán mã hoặc liên kết và chọn Tham gia. Người dùng cũng có thể đăng nhập rồi mở liên kết mời trực tiếp.
+- Tại Trang chủ, chọn Lên kế hoạch trước, nhập tiêu đề, email người tham gia và ngày giờ bắt đầu rồi chọn Tạo phòng.
+- Trong menu tài khoản, chọn Lịch sử cuộc họp rồi chọn Chi tiết để xem thông tin phiên họp, tải bản ghi đã lưu, tải ghi chú và chat, lưu bản ghi mới hoặc tạo bản chép lời và tóm tắt bằng AI.
+
+TRONG PHÒNG HỌP
+- Thanh điều khiển có Người tham gia, Bật/Tắt micro, Bật/Tắt camera, Chia sẻ màn hình, Giơ tay/Hạ tay, Biểu cảm, Ghi hình, Ghi chú, Trò chuyện, Trợ lý AI và Rời phòng. Trên bố cục nhỏ, chọn Thêm để mở các nút phụ. Để gửi lời mời, chọn Sao chép liên kết ở phần thông tin phòng hoặc trong Người tham gia, rồi gửi liên kết cho người cần mời.
+- Mở Người tham gia để xem danh sách và vai trò. Host mở nút dấu ba chấm cạnh người tham gia để Chuyển Host, Đặt Co-Host hoặc Thu hồi Co-Host, rồi xác nhận. Các lệnh điều phối còn có tắt micro, yêu cầu bật micro hoặc camera, dừng chia sẻ màn hình và xóa người khỏi phòng. Host có thể chọn Kết thúc cuộc họp cho tất cả. Co-Host có thể duyệt phòng chờ. Chuyển Host và quản lý Co-Host thuộc quyền Host.
+- Phòng chờ mặc định bật. Người được mời xem trước camera và micro, nhập mật mã nếu phòng yêu cầu, rồi chọn Gửi yêu cầu tham gia. Host hoặc Co-Host mở Phòng chờ để Duyệt hoặc Từ chối. Sau khi được duyệt, chọn Vào cuộc họp. Host mở Bảo mật cuộc họp để bật/tắt phòng chờ, khóa phòng hoặc đặt/gỡ mật mã. Mật mã dài 6–64 ký tự, tối đa 72 byte UTF-8. Khi khóa phòng, yêu cầu mới bị chặn.
+- Nếu trình duyệt chưa cho phép camera hoặc micro, cấp quyền cho trang trong cài đặt trình duyệt và kiểm tra thiết bị có đang được ứng dụng khác sử dụng không.
+
+GHI HÌNH, TÓM TẮT VÀ XUẤT NỘI DUNG
+- Chọn Ghi hình hoặc chọn Có khi được hỏi lúc vào phòng, rồi chọn cửa sổ hoặc tab cuộc họp trong hộp thoại trình duyệt. Chọn Dừng ghi để kết thúc, sau đó chọn Lưu video về máy để tải tệp .webm hoặc chọn Không lưu để xóa bản ghi tạm.
+- Để tạo bản chép lời và tóm tắt từ bản ghi, vào Lịch sử cuộc họp → Chi tiết → Tải bản ghi mới, chọn tệp rồi bấm Tóm tắt bằng AI. Hỗ trợ MP3, WAV, WEBM, OGG, FLAC, M4A và MP4, tối đa 14 MB. MP4 cần có âm thanh. Mở Xem nội dung lời thoại để đọc bản chép lời. Có thể chọn Lưu bản ghi nếu muốn lưu tệp trong lịch sử.
+- Mở Ghi chú trong phòng, nhập nội dung và chọn Lưu ghi chú. Dùng nút + Ghi chú mới để tạo ghi chú khác hoặc danh sách Ghi chú đã lưu để mở lại. Ghi chú thuộc riêng người tạo. Có thể chọn Tải mọi ghi chú và chat trong phòng hoặc Tải ghi chú và chat ở phần Chi tiết của lịch sử, rồi chọn Word (.docx) hoặc văn bản (.txt). Trò chuyện trong phòng gửi tin nhắn cho các thành viên.
+
+TRỢ LÝ AI
+- Mở Trợ lý AI trong phòng sau khi kết nối thành công. Trợ lý trả lời riêng cho người hỏi về cách dùng DTU MEET và có thể tra cứu, tóm tắt, phân tích hoặc đề xuất dựa trên ghi chú cá nhân đã lưu. Có thể hỏi tự nhiên, ví dụ “Ai phụ trách kiểm thử?” hoặc chỉ rõ phạm vi “trong cuộc họp này”, “tuần trước”, “trong lịch sử ghi chú”. Nếu có nguồn, có thể xem đoạn trích bên dưới câu trả lời.
+- Trợ lý dùng tài liệu dự án để hướng dẫn thao tác ứng dụng và dùng các đoạn ghi chú đã truy xuất để trả lời về nội dung cá nhân. Ghi chú được đọc lại khi có câu hỏi mới. Muốn hỏi về lời thoại cuộc họp, lấy bản chép lời từ bản ghi qua màn hình Chi tiết. Chat AI chỉ nhận câu hỏi và ngữ cảnh được cấp.
+- Có thể hỏi Trích xuất công việc từ ghi chú cuộc họp này. Bản nháp trong chat dùng mã T1, T2 để tham chiếu và có thể chỉnh người phụ trách, hạn hoàn thành hoặc trạng thái. Các thay đổi chỉ tồn tại trong bản nháp và ghi chú gốc được giữ nguyên.
+
+ĐIỂM THƯỞNG CUỘC HỌP
+- Chọn biểu tượng ngôi sao Xem điểm và đổi thưởng trên thanh điều hướng. Hệ thống cộng điểm khi rời hoặc kết thúc cuộc họp nếu đủ điều kiện. Mặc định cần tham gia ít nhất 15 phút, phòng có ít nhất 2 tài khoản khác nhau và chưa đạt giới hạn 3 cuộc được tính điểm trong ngày. Thời gian vào lại cùng phòng được cộng dồn, mỗi phiên chỉ tính một lần. Điểm tham gia họp áp dụng cho tài khoản người dùng.
+- Quy tắc mặc định là 10 điểm cho mỗi cuộc đủ điều kiện, thêm 5 điểm cho cuộc đủ điều kiện đầu tiên trong ngày, thêm 30 điểm ở mốc 10 cuộc và 100 điểm ở mốc 30 cuộc. Admin có thể chỉnh quy tắc nên số thực tế xem tại trang Điểm thưởng.
+- Dùng điểm khả dụng để đổi quà. Tổng điểm đã kiếm vẫn được ghi nhận sau khi đổi. Quà mặc định gồm huy hiệu 100 điểm, VIP 7 ngày 300 điểm và VIP 30 ngày 1.000 điểm. Admin có thể thay danh mục và chi phí. VIP thưởng có thời hạn được cộng nối tiếp với thời hạn VIP thưởng đang còn.
+- Trang Điểm thưởng hiển thị số dư, tổng điểm đã kiếm, số cuộc đủ điều kiện, tiến độ mốc, quà, lịch sử giao dịch và phiên họp gần đây. Admin mở biểu tượng bánh răng rồi chọn Quản lý điểm & Phần thưởng để chỉnh quy tắc, quản lý quà và điều chỉnh điểm trong tab Người dùng & Lịch sử.
+
+LIÊN HỆ, THANH TOÁN VÀ QUẢN TRỊ
+- Chọn biểu tượng phong bì trên thanh điều hướng để mở Liên hệ, nhập nội dung và chọn Gửi liên hệ.
+- Trong menu tài khoản, chọn Đăng ký thành viên VIP để xem bảng quyền lợi rồi chọn Nâng cấp lên VIP để đi tới thanh toán. Bảng giới thiệu hiển thị 5 người, 40 phút và chia sẻ 720p cho gói thường, 100 người, thời lượng không giới hạn và chia sẻ 1080p cho VIP, cùng quyền tải tệp tóm tắt cho VIP. Khi hỏi về phí hoặc điều khoản, hướng người dùng xem màn hình thanh toán hiện tại.
+- Admin mở menu biểu tượng bánh răng. Chọn Quản lý người dùng để lọc Tất cả, Đang hoạt động hoặc Bị khóa và thay đổi trạng thái. Chọn Quản lý liên hệ để lọc, xem và cập nhật tình trạng xử lý. Chọn Quản lý thống kê rồi chọn năm để xem tổng số đăng ký, tổng doanh thu và biểu đồ.
+
+KIẾN TRÚC
+Giao diện Angular, máy chủ Spring Boot, dữ liệu MySQL, họp trực tuyến qua WebRTC và WebSocket. Máy chủ gọi Gemini cho trợ lý AI và tóm tắt bản ghi.

@@ -36,15 +36,19 @@ public final class MeetingQuestionPlanner {
     }
     public static Plan resolve(String question, Plan previous, LocalDate today) {
         String text = normalize(question);
+        boolean personalNotes = has(text, "theo ghi chu", "trong ghi chu", "noi dung ghi chu", "lich su ghi chu",
+                "tat ca ghi chu", "cac ghi chu", "ghi chu cua toi", "ghi chu cua minh", "toi da ghi", "minh da ghi");
+        boolean listNotes = has(text, "liet ke", "danh sach", "tat ca ghi chu") && personalNotes;
         Intent intent = has(text, "hom nay ngay may", "hom nay la ngay may", "ngay hom nay la ngay may", "ngay hom nay ngay may", "hom nay la ngay bao nhieu", "hom nay la thu may", "hom nay thu may", "bay gio la may gio", "bay gio may gio") ? Intent.CLOCK
+                : isProductHelp(text, personalNotes) ? Intent.HELP
                 : isTaskSave(text) ? Intent.TASK_SAVE
                 : isTaskEdit(text) ? Intent.TASK_EDIT
                 : has(text, "trich xuat", "liet ke cong viec", "liet ke cac cong viec", "tach cong viec", "rut ra cong viec", "danh sach cong viec", "viec chua xong", "viec chua hoan thanh") ? Intent.TASKS
                 : has(text, "lap ke hoach", "de xuat", "goi y ke hoach", "nen lam gi", "uu tien") ? Intent.PLAN
                 : has(text, "phan tich", "so sanh", "mau thuan", "rui ro", "danh gia") ? Intent.ANALYSIS
-                : has(text, "tom tat", "tong hop", "noi dung", "da ban", "nhung viec", "cong viec con lai", "su kien gi", "su kien nao", "co gi dien ra", "dien ra nhung gi", "da lam gi") ? Intent.SUMMARY
-                : has(text, "cach ", "lam sao", "huong dan") && (!has(text, "ghi chu", "note")
-                    || has(text, "luu ghi chu", "tao ghi chu", "mo ghi chu", "them ghi chu", "tai ghi chu")) ? Intent.HELP : Intent.LOOKUP;
+                : listNotes || has(text, "tom tat", "tong hop", "noi dung", "da ban", "nhung viec", "cong viec con lai", "su kien gi", "su kien nao", "co gi dien ra", "dien ra nhung gi", "da lam gi") ? Intent.SUMMARY
+                : Intent.LOOKUP;
+        if (intent == Intent.HELP) return new Plan(intent, Scope.CURRENT, null, null, question, "");
         // Dates in a draft edit are values to change, not a new retrieval period.
         if(intent==Intent.TASK_EDIT || intent==Intent.TASK_SAVE) {
             return previous==null ? new Plan(intent,Scope.CURRENT,null,null,question,"")
@@ -57,8 +61,9 @@ public final class MeetingQuestionPlanner {
                 : has(text, "tuan nay") ? Scope.THIS_WEEK
                 : has(text, "hom nay") ? Scope.TODAY
                 : has(text, "lich su", "tat ca", "cac cuoc hop", "nhung cuoc hop", "cuoc hop khac", "truoc day") ? Scope.HISTORY
-                : has(text, "cuoc hop truoc", "cuoc hop gan nhat") ? Scope.PREVIOUS : Scope.CURRENT;
-        boolean explicit = explicitCurrent || scope != Scope.CURRENT;
+                : has(text, "cuoc hop truoc", "cuoc hop gan nhat") ? Scope.PREVIOUS : null;
+        boolean explicit = scope != null;
+        if (scope == null) scope = intent == Intent.LOOKUP || listNotes ? Scope.HISTORY : Scope.CURRENT;
         LocalDate from = null, until = null;
         Matcher range = Pattern.compile("tu\\s+(\\d{1,2})[/-](\\d{1,2})[/-](\\d{4})\\s+den\\s+(\\d{1,2})[/-](\\d{1,2})[/-](\\d{4})").matcher(text);
         if (!explicitCurrent && range.find()) {
@@ -98,7 +103,27 @@ public final class MeetingQuestionPlanner {
         }
         return new Plan(intent, scope, from, until, search, "");
     }
+    private static boolean isProductHelp(String text, boolean personalNotes) {
+        if (personalNotes) return false;
+        String words = " " + text.replaceAll("[^\\p{L}\\p{N}]+", " ").trim() + " ";
+        boolean instruction = has(words, " cach ", " lam sao ", " lam the nao ", " huong dan ", " the nao ",
+                " o dau ", " bam dau ", " o muc nao ", " la gi ", " dung de lam gi ",
+                " lam duoc gi ", " ho tro gi ", " quyen loi gi ", " gioi han ", " toi da ");
+        boolean application = has(words, " dtu meet ", " dtumeet ", " ung dung nay ");
+        if (application && (instruction || has(words, " tinh nang ", " chuc nang ", " gioi thieu "))) return true;
+
+        boolean feature = has(words, " dang ky ", " dang nhap ", " mat khau ", " otp ",
+                " ho so ", " tao phong ", " tao cuoc hop ", " tham gia ", " len lich ", " len ke hoach truoc ",
+                " lich su cuoc hop ", " lich su hop ", " mic ", " micro ", " camera ", " chia se man hinh ",
+                " ghi hinh ", " ghi am ", " ban ghi ", " tro chuyen ", " chat ", " tro ly ai ", " tom tat ai ",
+                " tom tat bang ai ", " chep loi ", " diem thuong ", " tich diem ", " doi qua ", " vip ", " thanh toan ",
+                " phong cho ", " co host ", " chuyen host ", " khoa phong ", " mat ma ", " lien he ", " quan tri ",
+                " quan ly nguoi dung ", " thong ke ", " luu ghi chu ", " tao ghi chu ", " mo ghi chu ", " them ghi chu ", " tai ghi chu ");
+        boolean capability = (application || words.startsWith(" co ")) && words.endsWith(" khong ");
+        return feature && (instruction || capability);
+    }
     public static String label(Plan plan) {
+        if (plan.intent() == Intent.HELP) return "Hướng dẫn DTU MEET";
         return switch (plan.scope()) {
             case CURRENT -> "Cuộc họp hiện tại";
             case HISTORY -> "Lịch sử ghi chú cá nhân";
