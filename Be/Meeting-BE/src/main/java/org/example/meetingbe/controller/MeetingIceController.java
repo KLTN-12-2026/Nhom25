@@ -1,6 +1,8 @@
 package org.example.meetingbe.controller;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.example.meetingbe.service.CloudflareTurnService;
 import org.springframework.http.*;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -16,15 +18,24 @@ import java.util.*;
 @RequestMapping("/api/meeting")
 public class MeetingIceController {
     private final String urls, secret;
+    private final CloudflareTurnService cloudflare;
+    public MeetingIceController(String urls, String secret) { this(urls, secret, null); }
+    @Autowired
     public MeetingIceController(@Value("${TURN_URLS:}") String urls,
-                                @Value("${TURN_SHARED_SECRET:}") String secret) {
-        this.urls = urls; this.secret = secret;
+                                @Value("${TURN_SHARED_SECRET:}") String secret,
+                                CloudflareTurnService cloudflare) {
+        this.urls = urls; this.secret = secret; this.cloudflare = cloudflare;
     }
 
     @GetMapping("/ice-config")
     public ResponseEntity<Map<String, Object>> config(Authentication auth) throws Exception {
         if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getPrincipal()))
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        if (cloudflare != null && cloudflare.configured()) {
+            if (!urls.isBlank() || !secret.isBlank())
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Chỉ cấu hình một nhà cung cấp TURN: Cloudflare hoặc Coturn.");
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(cloudflare.credentials(auth.getName()));
+        }
         List<Object> servers = new ArrayList<>();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("turnConfigured", false);

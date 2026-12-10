@@ -10,6 +10,18 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MeetingIceControllerTest {
+    @Test void cloudflareRequiresLoginAndPreservesTheIceResponseContract() throws Exception {
+        var service = org.mockito.Mockito.mock(org.example.meetingbe.service.CloudflareTurnService.class);
+        org.mockito.Mockito.when(service.configured()).thenReturn(true);
+        org.mockito.Mockito.when(service.credentials("user")).thenReturn(Map.of("iceServers", List.of(), "turnConfigured", true));
+        var controller = new MeetingIceController("", "", service);
+        assertThrows(ResponseStatusException.class, () -> controller.config(null));
+        org.mockito.Mockito.verifyNoInteractions(service);
+        var response = controller.config(auth);
+        assertEquals("no-store", response.getHeaders().getCacheControl());
+        assertEquals(true, response.getBody().get("turnConfigured"));
+        assertThrows(ResponseStatusException.class, () -> new MeetingIceController("turn:relay", "secret", service).config(auth));
+    }
     private final UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken("user", "", List.of());
     @Test void anonymousCannotFetchCredentials() {
         assertThrows(ResponseStatusException.class, () -> new MeetingIceController("", "").config(null));
