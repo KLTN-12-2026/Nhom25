@@ -12,6 +12,30 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class MeetingRagServiceTest {
+    @Test void savedNoteSummaryDefaultsToPersonalHistoryUnlessRoomIsExplicit() {
+        var plan=MeetingQuestionPlanner.resolve("Tổng hợp nội dung ghi chú đã train",null,LocalDate.of(2026,12,10));
+        assertEquals(MeetingQuestionPlanner.Scope.HISTORY,plan.scope());
+        assertEquals(MeetingQuestionPlanner.Scope.CURRENT,MeetingQuestionPlanner.resolve(
+                "Tổng hợp nội dung ghi chú đã train trong cuộc họp này",null,LocalDate.of(2026,12,10)).scope());
+    }
+    @Test void differentlyWordedQuestionStillSuppliesPersonalNotesToGemini() {
+        when(notes.findAiNotes(eq(2L),isNull(),isNull(),isNull(),isNull(),any()))
+                .thenReturn(List.of(note(1,"An phụ trách kiểm thử đăng nhập.")));
+        var reply=rag.answer(2L,room,"Ai đảm nhiệm phần xác thực?");
+        assertTrue(reply.generated()); assertEquals(List.of(1L),reply.sources().stream().map(MeetingRagService.Source::noteId).toList());
+        verify(ai).answerRag(eq("Ai đảm nhiệm phần xác thực?"),any());
+    }
+    @Test void followUpAfterSummaryKeepsTheWholeDiscussedSourceSet() {
+        var entries=LongStream.rangeClosed(1,12).mapToObj(id->note(id,"An kiểm thử; Bình chốt tài liệu.")).toList();
+        when(notes.findAiNotes(eq(2L),isNull(),isNull(),isNull(),isNull(),any())).thenReturn(entries);
+        rag.answer(2L,room,"Tóm tắt tất cả ghi chú của tôi");
+        var reply=rag.answer(2L,room,"Vậy ai phụ trách?");
+        assertTrue(reply.generated());
+        var contexts=ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai,times(2)).answerRag(anyString(),contexts.capture());
+        assertEquals(12,contexts.getValue().sources().size());
+        assertFalse(contexts.getValue().conversation().isEmpty());
+    }
     MeetingNoteRepository notes; MeetingAiService ai; MeetingRagService rag; Meeting room;
     final LocalDate today = LocalDate.of(2026,12,8);
     @BeforeEach void setup() {
@@ -138,7 +162,7 @@ class MeetingRagServiceTest {
         var reply = rag.answer(2L, room, question);
 
         assertTrue(reply.generated());
-        assertTrue(reply.coverage().contains("từ khóa chưa khớp"));
+        assertTrue(reply.coverage().contains("không trùng từ khóa"));
         assertEquals(List.of(14L), reply.sources().stream().map(MeetingRagService.Source::noteId).toList());
         verify(notes).findAiNotes(eq(2L), eq(5L), isNull(), isNull(), isNull(), any());
         verifyNoMoreInteractions(notes);
@@ -151,16 +175,18 @@ class MeetingRagServiceTest {
 
         assertEquals(List.of(15L), reply.sources().stream().map(MeetingRagService.Source::noteId).toList());
     }
-    @Test void historyLookupWithNoMatchDoesNotSendUnrelatedNotesToGemini() {
+    @Test void historyLookupWithNoMatchUsesCandidatesWithoutInventingAnAnswer() {
         when(notes.findAiNotes(eq(2L), isNull(), isNull(), isNull(), isNull(), any()))
                 .thenReturn(List.of(note(14L, "An chuẩn bị kiểm thử.")));
 
+        when(ai.answerRag(anyString(), any())).thenReturn("Chưa tìm thấy hạn nộp trong các đoạn ghi chú được cấp.");
         var reply = rag.answer(2L, room, "Hạn nộp là lúc nào?");
 
-        assertFalse(reply.generated());
-        assertTrue(reply.sources().isEmpty());
-        assertTrue(reply.answer().contains("Có ghi chú cá nhân trong phạm vi này"));
-        verifyNoInteractions(ai);
+        assertTrue(reply.generated());
+        assertEquals(List.of(14L), reply.sources().stream().map(MeetingRagService.Source::noteId).toList());
+        assertTrue(reply.coverage().contains("không trùng từ khóa"));
+        assertTrue(reply.answer().contains("Chưa tìm thấy hạn nộp"));
+        verify(ai).answerRag(eq("Hạn nộp là lúc nào?"), any());
     }
     @Test void requestForAllPersonalNotesUsesHistorySummary() {
         when(notes.findAiNotes(eq(2L), isNull(), isNull(), isNull(), isNull(), any()))
@@ -202,10 +228,32 @@ class MeetingRagServiceTest {
         when(notes.findAiNotes(anyLong(), nullable(Long.class), nullable(Long.class), nullable(LocalDateTime.class), nullable(LocalDateTime.class), any()))
             .thenReturn(List.of(note(1,"Thanh toán giao cho Minh.")));
         rag.answer(2L,room,"Tóm tắt tất cả lịch sử ghi chú");
-        rag.answer(3L,room,"Thêm chi tiết");
+        when(notes.findAiNotes(eq(3L),isNull(),isNull(),isNull(),isNull(),any()))
+                .thenReturn(List.of(note(3,"An xử lý API.")));
+        rag.answer(3L,room,"Ai xử lý API?");
         verify(notes).findAiNotes(eq(3L),isNull(),isNull(),isNull(),isNull(),any());
         verify(ai).answerRag(eq("Tóm tắt tất cả lịch sử ghi chú"), any());
+        var context=ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai).answerRag(eq("Ai xử lý API?"),context.capture());
+        assertFalse(context.getValue().memory().continuing()); assertTrue(context.getValue().conversation().isEmpty());
+        assertEquals("An xử lý API.",context.getValue().sources().get(0).excerpt());
         verifyNoMoreInteractions(ai);
+    }
+    @Test void fallbackNeverSearchesAnotherRoomWhenCurrentRoomWasExplicit() {
+        var reply=rag.answer(2L,room,"Trong cuộc họp này ai đảm nhiệm phần xác thực?");
+        assertFalse(reply.generated());
+        verify(notes).findAiNotes(eq(2L),eq(5L),isNull(),isNull(),isNull(),any());
+        verifyNoMoreInteractions(notes); verifyNoInteractions(ai);
+    }
+    @Test void largeHistoryScanIsBoundedAndReportsIncompleteCoverage() {
+        var page=LongStream.rangeClosed(1,200).mapToObj(id->note(id,"Ghi chú mẫu.")).toList();
+        when(notes.findAiNotes(eq(2L),isNull(),isNull(),isNull(),isNull(),any())).thenReturn(page);
+        var reply=rag.answer(2L,room,"Ai đảm nhiệm phần xác thực?");
+        verify(notes,times(10)).findAiNotes(eq(2L),isNull(),isNull(),isNull(),isNull(),any());
+        assertTrue(reply.generated()); assertTrue(reply.coverage().contains("chưa đại diện toàn bộ"));
+        var context=ArgumentCaptor.forClass(MeetingRagService.Context.class);
+        verify(ai).answerRag(anyString(),context.capture());
+        assertFalse(context.getValue().completeCoverage());
     }
     @Test void plannerDistinguishesTaskModesAndPluralHistory() {
         var plan = MeetingQuestionPlanner.resolve("Đề xuất kế hoạch tuần này",null,today);

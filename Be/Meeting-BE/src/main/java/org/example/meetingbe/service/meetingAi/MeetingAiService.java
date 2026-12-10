@@ -115,6 +115,7 @@ public class MeetingAiService {
                 CÁCH TRẢ LỜI:
                 - Mọi dữ kiện lấy từ ghi chú phải kèm nguồn [N1], [N2] tương ứng sources.id, kể cả trong bản tóm tắt, phân tích và kế hoạch. Không tạo số nguồn hoặc tên cuộc họp không được cấp.
                 - LOOKUP: trả lời dữ kiện đúng chủ đề và phân biệt rõ thông tin đã ghi với suy luận.
+                - Câu hỏi có thể diễn đạt khác từ trong ghi chú: đối chiếu ý nghĩa và từ đồng nghĩa của các sources trước khi kết luận thiếu dữ kiện. Sources là ứng viên được truy xuất, không có nghĩa mọi đoạn đều liên quan. Chỉ trả lời phần có căn cứ; nếu không có dữ kiện tương ứng thì nói rõ chưa tìm thấy trong các đoạn được cấp, inScope=true, không suy đoán hoặc từ chối ngoài phạm vi.
                 - SUMMARY: tổng hợp các nội dung trong phạm vi, nhóm theo cuộc họp/chủ đề; ghi rõ đây là ghi chú cá nhân. Không gọi là tổng hợp đầy đủ nếu completeCoverage=false.
                 - ANALYSIS: tách 'Dữ kiện từ ghi chú', 'Nhận định', 'Điểm thiếu hoặc mâu thuẫn'. Nêu cả các nguồn mâu thuẫn, không tự chọn cập nhật mới nhất làm quyết định cuối.
                 - PLAN: tách 'Căn cứ', 'Kế hoạch đề xuất', 'Giả định/cần xác nhận'. Người phụ trách và hạn chót chỉ được coi là đã phân công khi ghi chú ghi rõ; đề xuất mới phải ghi là đề xuất.

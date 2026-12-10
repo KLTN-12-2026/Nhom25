@@ -252,7 +252,7 @@
         <strong>Trợ lý AI · DTU MEET</strong>
         <button class="toggle-chat-btn" (click)="toggleAi()" aria-label="Đóng trợ lý AI">×</button>
       </div>
-      <p class="ai-notice">Chat riêng · Hỏi cách dùng DTU MEET hoặc hỏi về ghi chú cá nhân đã lưu. Nêu rõ cuộc họp, ngày hoặc tuần để giới hạn phạm vi tìm.</p>
+      <p class="ai-notice">Chat riêng · Hỏi cách dùng DTU MEET hoặc tra cứu ghi chú cá nhân đã lưu, kể cả các cuộc họp trước. Bạn có thể chỉ rõ cuộc họp hiện tại hoặc ngày/tuần để tổng hợp, phân tích và đề xuất kế hoạch. Chỉ nội dung đã lưu được dùng làm nguồn.</p>
       <div class="chat-messages" #aiMessagesContainer role="log" aria-live="polite">
         <p *ngIf="!aiMessages.length">Thử hỏi “Hướng dẫn đổi mật khẩu trong DTU MEET”. Để thử với dữ liệu cuộc họp, lưu một ghi chú cá nhân rồi hỏi “Tóm tắt cuộc họp hiện tại”.</p>
         <div *ngFor="let message of aiMessages" class="chat-message" [class.mine]="message.role === 'user'">

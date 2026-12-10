@@ -40,7 +40,8 @@ public final class MeetingQuestionPlanner {
     public static Plan resolve(String question, Plan previous, LocalDate today) {
         String text = normalize(question);
         boolean personalNotes = has(text, "theo ghi chu", "trong ghi chu", "noi dung ghi chu", "lich su ghi chu",
-                "tat ca ghi chu", "cac ghi chu", "ghi chu cua toi", "ghi chu cua minh", "toi da ghi", "minh da ghi");
+                "tat ca ghi chu", "cac ghi chu", "ghi chu cua toi", "ghi chu cua minh", "toi da ghi", "minh da ghi",
+                "tu ghi chu", "ghi chu da", "ghi chu truoc", "da train", "da nap cho ai");
         boolean listNotes = has(text, "liet ke", "danh sach", "tat ca ghi chu") && personalNotes;
         Intent intent = has(text, "hom nay ngay may", "hom nay la ngay may", "ngay hom nay la ngay may", "ngay hom nay ngay may", "hom nay la ngay bao nhieu", "hom nay la thu may", "hom nay thu may", "bay gio la may gio", "bay gio may gio") ? Intent.CLOCK
                 : isProductHelp(text, personalNotes) ? Intent.HELP
@@ -69,7 +70,7 @@ public final class MeetingQuestionPlanner {
                 : has(text, "lich su", "tat ca", "cac cuoc hop", "nhung cuoc hop", "cuoc hop khac", "truoc day") ? Scope.HISTORY
                 : has(text, "cuoc hop truoc", "cuoc hop gan nhat") ? Scope.PREVIOUS : null;
         boolean explicit = scope != null;
-        if (scope == null) scope = intent == Intent.LOOKUP || listNotes ? Scope.HISTORY : Scope.CURRENT;
+        if (scope == null) scope = intent == Intent.LOOKUP || personalNotes ? Scope.HISTORY : Scope.CURRENT;
         LocalDate from = null, until = null;
         Matcher range = Pattern.compile("tu\\s+(\\d{1,2})[/-](\\d{1,2})[/-](\\d{4})\\s+den\\s+(\\d{1,2})[/-](\\d{1,2})[/-](\\d{4})").matcher(text);
         if (!explicitCurrent && range.find()) {

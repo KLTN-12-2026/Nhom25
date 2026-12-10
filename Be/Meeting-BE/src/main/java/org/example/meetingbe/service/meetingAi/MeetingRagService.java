@@ -14,6 +14,8 @@ import static org.example.meetingbe.service.meetingAi.MeetingQuestionPlanner.*;
 @Service
 public class MeetingRagService {
     private static final int NOTE_PAGE_SIZE = 200, SOURCE_BUDGET = 14000, CHUNK = 1400, LOOKUP_SOURCES = 8;
+    private static final int MAX_LOOKUP_PAGES = 10;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MeetingRagService.class);
     private final MeetingNoteRepository notes;
     private final MeetingAiService ai;
     private final Clock clock;
@@ -42,9 +44,9 @@ public class MeetingRagService {
         }
     }
     public record Reply(String answer, List<Source> sources, String scope, String coverage, boolean generated) {}
-    private record Session(Plan plan, List<Turn> turns, Memory memory, List<Source> sources, MeetingTaskDraft tasks) {}
+    private record Session(Plan plan, List<Turn> turns, Memory memory, List<Source> sources, MeetingTaskDraft tasks, boolean broadContext) {}
     private record Ranked(MeetingNoteRepository.AiNote note, String excerpt, int score) {}
-    private record Retrieval(List<Source> sources, boolean complete, boolean hasNotes, boolean usedRoomNotes) {}
+    private record Retrieval(List<Source> sources, boolean complete, boolean hasNotes, boolean fallback) {}
     private final Cache<Key, Session> sessions = Caffeine.newBuilder().maximumSize(1000)
             .expireAfterAccess(Duration.ofMinutes(30)).build();
     @org.springframework.beans.factory.annotation.Autowired
@@ -75,11 +77,15 @@ public class MeetingRagService {
             return new Reply(answer, List.of(), "Thời gian hệ thống", "Không dùng ghi chú để xác định ngày hiện tại", false);
         }
         boolean help = plan.intent() == Intent.HELP;
-        Retrieval retrieval = help ? new Retrieval(List.of(), true, false, false) : retrieve(userId, room.getId(), plan);
+        boolean lookup = plan.intent() == Intent.LOOKUP && !(continuing && session.broadContext());
+        Retrieval retrieval = help ? new Retrieval(List.of(), true, false, false) : retrieve(userId, room.getId(), plan, lookup);
         List<Source> sources = retrieval.sources();
         boolean complete = retrieval.complete();
+        log.info("Meeting AI retrieval intent={} scope={} sources={} complete={} fallback={}",
+                plan.intent(),plan.scope(),sources.size(),complete,retrieval.fallback());
         String coverage = help ? "Tài liệu hướng dẫn DTU MEET"
-                : retrieval.usedRoomNotes() ? "Đối chiếu các đoạn ghi chú trong phòng hiện tại khi từ khóa chưa khớp"
+                : retrieval.fallback() ? (complete ? "Đối chiếu ghi chú cá nhân theo ngữ cảnh vì câu hỏi không trùng từ khóa"
+                    : "Đang đối chiếu một phần ghi chú cá nhân theo ngữ cảnh; chưa đại diện toàn bộ lịch sử")
                 : complete ? "Đã đối chiếu các ghi chú phù hợp trong phạm vi đã chọn"
                 : "Phạm vi vượt giới hạn một yêu cầu; chưa đại diện toàn bộ ghi chú";
         Reply result;
@@ -94,7 +100,7 @@ public class MeetingRagService {
                     + "Để thử trong phòng này, mở Ghi chú, nhập nội dung, bấm Lưu ghi chú rồi hỏi “Tóm tắt cuộc họp hiện tại”. "
                     + "Bạn cũng có thể hỏi “Hướng dẫn đổi mật khẩu trong DTU MEET”.",
                     List.of(), label, "Chưa có ghi chú làm nguồn", false);
-        } else if (!complete && plan.intent() != Intent.LOOKUP)
+        } else if (!complete && !lookup)
             result = new Reply("Phạm vi ghi chú quá lớn để tổng hợp đầy đủ trong một yêu cầu. Hãy chọn cuộc họp hoặc khoảng thời gian hẹp hơn; tôi chưa tạo bản tổng hợp toàn bộ.", List.of(), label, coverage, false);
         else {
             boolean unchanged = continuing && session.sources().equals(sources);
@@ -122,11 +128,12 @@ public class MeetingRagService {
             String topic = continuing ? session.memory().topic() : shorten(question, 2000);
             Memory memory = new Memory(topic, label, plan.intent().name(), shorten(question, 2000),
                     shorten(result.answer(), 4500), sources.stream().map(Source::noteId).distinct().toList(), true,tasks.items());
-            sessions.put(key, new Session(plan, List.copyOf(turns.subList(Math.max(0, turns.size() - 8), turns.size())), memory, sources, tasks));
+            sessions.put(key, new Session(plan, List.copyOf(turns.subList(Math.max(0, turns.size() - 8), turns.size())), memory, sources, tasks,
+                    !lookup || retrieval.fallback()));
         }
         return result;
     }
-    private Retrieval retrieve(Long userId, Long roomId, Plan plan) {
+    private Retrieval retrieve(Long userId, Long roomId, Plan plan, boolean lookup) {
         Long roomFilter = plan.scope() == Scope.CURRENT ? roomId : null;
         Long exclude = plan.scope() == Scope.PREVIOUS ? roomId : null;
         if (exclude != null) {
@@ -136,12 +143,12 @@ public class MeetingRagService {
         }
         LocalDateTime from = plan.from() == null ? null : plan.from().atStartOfDay();
         LocalDateTime until = plan.until() == null ? null : plan.until().atStartOfDay();
-        boolean lookup = plan.intent() == Intent.LOOKUP;
         int sourceLimit = lookup ? LOOKUP_SOURCES : 24;
         int pageSize = lookup ? NOTE_PAGE_SIZE : NOTE_PAGE_SIZE + 1;
         Set<String> searchTerms = lookup ? terms(plan.search()) : Set.of();
         boolean allowRoomNotes = plan.scope() == Scope.CURRENT && !searchTerms.isEmpty();
         List<Ranked> chunks = new ArrayList<>();
+        List<Ranked> fallbackCandidates = new ArrayList<>();
         boolean complete = true;
         boolean hasNotes = false;
         for (int page = 0; ; page++) {
@@ -149,6 +156,10 @@ public class MeetingRagService {
             int count = Math.min(candidates.size(), NOTE_PAGE_SIZE);
             for (var note : candidates.subList(0, count)) {
                 if (collectChunks(note, searchTerms, allowRoomNotes, chunks)) hasNotes = true;
+                if (lookup && fallbackCandidates.size() < 25) {
+                    collectChunks(note, Set.of(), false, fallbackCandidates);
+                    if (fallbackCandidates.size()>25) fallbackCandidates.subList(25,fallbackCandidates.size()).clear();
+                }
             }
             if (!lookup) {
                 complete = candidates.size() <= NOTE_PAGE_SIZE;
@@ -158,10 +169,11 @@ public class MeetingRagService {
             // Keep one extra match to detect incomplete source coverage.
             if (chunks.size() > sourceLimit + 1) chunks.subList(sourceLimit + 1, chunks.size()).clear();
             if (candidates.size() < pageSize) break;
+            if (page + 1 >= MAX_LOOKUP_PAGES) { complete = false; break; }
         }
-        // Keep unmatched excerpts only when the user selected the current room and no keyword matched.
-        boolean usedRoomNotes = allowRoomNotes && !chunks.isEmpty() && chunks.get(0).score() == 0;
-        if (allowRoomNotes && !usedRoomNotes) chunks.removeIf(chunk -> chunk.score() == 0);
+        if (allowRoomNotes && chunks.stream().anyMatch(chunk -> chunk.score() > 0)) chunks.removeIf(chunk -> chunk.score() == 0);
+        boolean fallback = lookup && (chunks.isEmpty() || chunks.get(0).score() == 0) && !fallbackCandidates.isEmpty();
+        if (fallback) { chunks=fallbackCandidates; sourceLimit=24; }
         List<Source> sources = new ArrayList<>();
         int used = 0;
         for (var chunk : chunks) {
@@ -174,7 +186,7 @@ public class MeetingRagService {
             sources.add(new Source("N" + (sources.size() + 1), note.getNoteId(), note.getMeetingId(), note.getRoomCode(),
                     Objects.toString(note.getMeetingTitle(), ""), note.getMeetingStartedAt(), note.getUpdatedAt(), chunk.excerpt()));
         }
-        return new Retrieval(List.copyOf(sources), complete, hasNotes, usedRoomNotes);
+        return new Retrieval(List.copyOf(sources), complete, hasNotes, fallback);
     }
     private static boolean collectChunks(MeetingNoteRepository.AiNote note, Set<String> searchTerms,
                                          boolean allowRoomNotes, List<Ranked> chunks) {
