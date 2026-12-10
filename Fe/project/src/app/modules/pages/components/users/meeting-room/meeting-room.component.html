@@ -1,3 +1,7 @@
+<div *ngIf="admitted && playbackBlocked.size" class="playback-notice" role="status">
+  Trình duyệt đang chặn phát âm thanh/video của thành viên.
+  <button type="button" (click)="resumeRemotePlayback()">Bật âm thanh cuộc họp</button>
+</div>
 <section *ngIf="!admitted" class="waiting-lobby" aria-labelledby="waiting-title">
   <div class="waiting-card prejoin-card">
     <div class="prejoin-eyebrow"><i class="fas fa-shield-alt" aria-hidden="true"></i> DTU MEET · Trước khi tham gia</div>

@@ -8,6 +8,7 @@ import { MeetingNoteEntry, MeetingService } from 'src/app/services/meeting.servi
 import { MeetingRolesDto, MeetingRoleCommand, MeetingMediaState } from 'src/app/models/DTO/MeetingRolesDto';
 import { LobbyMedia } from './lobby-media';
 import { RemoteMedia } from './remote-media';
+import { MediaProgress } from './media-progress';
 import { hasTurnServer, MediaRoute, probeTurnAllocation, selectedMediaRoute } from './media-connectivity';
 import { ToastrService } from 'ngx-toastr';
 import { ParticipantsService } from 'src/app/services/participants.service';
@@ -562,6 +563,12 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   private negotiations = new Map<string, PeerNegotiation>();
   private recoveryTimers = new Map<string, any>();
   private recoveryAttempts = new Map<string, number>();
+  private remotePlayback = new Map<string, () => void>();
+  private mediaWatchers = new Map<string, any>();
+  playbackBlocked = new Set<string>();
+  resumeRemotePlayback(): void {
+    this.remotePlayback.forEach(play => play());
+  }
   mediaStates = new Map<string, string>();
   private iceConfig: RTCConfiguration = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
   private iceConfigReady: Promise<void> = Promise.resolve();
@@ -1430,6 +1437,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
 
   cleanupPeer(peerId: string) {
+    clearInterval(this.mediaWatchers.get(peerId)); this.mediaWatchers.delete(peerId);
+    this.remotePlayback.delete(peerId); this.playbackBlocked.delete(peerId);
     clearTimeout(this.routeTimers.get(peerId)); this.routeTimers.delete(peerId); this.peerRoutes.delete(peerId);
     this.retryingPeers.delete(peerId);
     const media = { ...this.memberMedia }; delete media[peerId]; this.memberMedia = media;
@@ -1455,14 +1464,14 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
-  private scheduleRecovery(peerId: string, pc: RTCPeerConnection, delay: number): void {
+  private scheduleRecovery(peerId: string, pc: RTCPeerConnection, delay: number, stalled = false): void {
     if (this.recoveryTimers.has(peerId) || this.leaving || this.peerConnections.get(peerId) !== pc) return;
-    if (pc.connectionState === 'connected' && pc.iceConnectionState === 'connected') return;
+    if (!stalled && pc.connectionState === 'connected' && pc.iceConnectionState === 'connected') return;
     this.mediaStates.set(peerId, delay === 20000 ? 'Đang kết nối video…' : 'Đang kết nối lại video…');
     this.cdr.detectChanges();
     this.recoveryTimers.set(peerId, setTimeout(async () => {
       this.recoveryTimers.delete(peerId);
-      if (this.leaving || this.peerConnections.get(peerId) !== pc || pc.connectionState === 'connected') return;
+      if (this.leaving || this.peerConnections.get(peerId) !== pc || (!stalled && pc.connectionState === 'connected')) return;
       const attempts = this.recoveryAttempts.get(peerId) || 0;
       if (attempts >= 3) {
         this.mediaStates.set(peerId, 'Chưa nhận được video. Kiểm tra kết nối mạng rồi bấm Thử lại.');
@@ -1472,11 +1481,11 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       this.recoveryAttempts.set(peerId, attempts + 1);
       try {
         // Roll back an unanswered offer before a bounded ICE restart.
-        await this.recreatePeerConnection(peerId);
+        await this.recreatePeerConnection(peerId, stalled);
       } catch (err) {
         console.warn('Peer recovery failed', peerId, (err as Error).name);
       }
-      this.scheduleRecovery(peerId, pc, 12000);
+      this.scheduleRecovery(peerId, pc, 12000, stalled);
     }, delay));
   }
 
@@ -1491,8 +1500,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       this.recoveryAttempts.set(peerId, 0);
       this.mediaStates.set(peerId, 'Đang thử kết nối lại video…');
       await this.recreatePeerConnection(peerId, true);
-      if (pc.connectionState === 'connected') this.mediaStates.delete(peerId);
-      this.scheduleRecovery(peerId, pc, 12000);
+      this.remotePlayback.get(peerId)?.();
+      this.scheduleRecovery(peerId, pc, 12000, true);
     } finally { this.retryingPeers.delete(peerId); if (!this.leaving) this.cdr.detectChanges(); }
   }
 
@@ -1543,15 +1552,49 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       const video = document.getElementById(`peerVideo-${peerId}`) as HTMLVideoElement;
       if (!video) return;
       if (video.srcObject !== remoteMedia.stream) video.srcObject = remoteMedia.stream;
-      void video.play().catch(err => {
+      video.muted = false;
+      void video.play().then(() => {
+        if (this.leaving || this.peerConnections.get(peerId) !== peerConnection) return;
+        this.playbackBlocked.delete(peerId); this.cdr.detectChanges();
+      }).catch(err => {
         if (this.leaving || this.peerConnections.get(peerId) !== peerConnection) return;
         if (err.name === 'NotAllowedError') {
-          this.errorMessage = 'Vui lòng tương tác với trang (nhấp chuột) để phát video.';
+          this.playbackBlocked.add(peerId);
           this.cdr.detectChanges();
         }
       });
       this.syncRecordingAudio();
     };
+    this.remotePlayback.set(peerId, bindRemoteVideo);
+    const progress = new MediaProgress();
+    let checking = false;
+    let lastRecovery = 0;
+    const watch = async () => {
+      if (checking || this.leaving || document.hidden || peerConnection.connectionState !== 'connected') return;
+      checking = true;
+      try {
+        const stats = await peerConnection.getStats();
+        if (this.leaving || this.peerConnections.get(peerId) !== peerConnection) return;
+        const peer = this.peers.find(p => p.id === peerId);
+        const stalled = progress.observe(stats, !!peer?.videoEnabled, Date.now(), !!peer?.micEnabled);
+        const video = document.getElementById(`peerVideo-${peerId}`) as HTMLVideoElement;
+        if (video && (video.srcObject !== remoteMedia.stream || video.paused)
+            && !this.playbackBlocked.has(peerId)) bindRemoteVideo();
+        const healthy = peer && (peer.videoEnabled
+          ? progress.videoAdvanced && remoteMedia.stream.getVideoTracks().length > 0 && video?.readyState >= 2
+          : !peer.micEnabled || progress.hasReceivedAudio);
+        if (!stalled && healthy) {
+          clearTimeout(this.recoveryTimers.get(peerId)); this.recoveryTimers.delete(peerId);
+          this.mediaStates.delete(peerId); this.recoveryAttempts.delete(peerId);
+        }
+        if (stalled && Date.now() - lastRecovery >= 30000 && !this.playbackBlocked.has(peerId)) {
+          lastRecovery = Date.now();
+          this.scheduleRecovery(peerId, peerConnection, 1000, true);
+        }
+      } catch (_) { /* Unsupported stats must not interrupt a working call. */ }
+      finally { checking = false; }
+    };
+    this.mediaWatchers.set(peerId, setInterval(watch, 4000));
     peerConnection.ontrack = event => {
       if (this.leaving || this.disconnectedPeers.has(peerId)
           || this.peerConnections.get(peerId) !== peerConnection) return;
@@ -1592,7 +1635,6 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
         this.routeTimers.set(peerId, setTimeout(() => this.updatePeerRoute(peerId, peerConnection), 1000));
         clearTimeout(this.recoveryTimers.get(peerId));
         this.recoveryTimers.delete(peerId);
-        this.recoveryAttempts.delete(peerId);
         this.syncRecordingAudio();
     this.mediaStates.delete(peerId);
         this.sendStatusUpdate();
@@ -1908,6 +1950,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       pc.close();
     });
     this.peerConnections.clear();
+    this.mediaWatchers.forEach(timer => clearInterval(timer)); this.mediaWatchers.clear();
+    this.remotePlayback.clear(); this.playbackBlocked.clear();
     this.peers = [];
     this.negotiations.forEach(negotiation => negotiation.stop());
     this.negotiations.clear();

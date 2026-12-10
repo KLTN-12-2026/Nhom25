@@ -51,6 +51,19 @@ describe('MeetingRoomComponent member flow', () => {
     component.ngOnDestroy();
   });
 
+  it('retries every blocked remote playback in the user gesture', () => {
+    const first = jasmine.createSpy('first playback');
+    const second = jasmine.createSpy('second playback');
+    (component as any).remotePlayback.set('a', first);
+    (component as any).remotePlayback.set('b', second);
+    component.resumeRemotePlayback();
+    expect(first).toHaveBeenCalled(); expect(second).toHaveBeenCalled();
+    component.cleanupPeer('a');
+    first.calls.reset(); second.calls.reset();
+    component.resumeRemotePlayback();
+    expect(first).not.toHaveBeenCalled(); expect(second).toHaveBeenCalled();
+  });
+
   it('joins before camera permission is resolved', () => {
     expect(window.WebSocket).toHaveBeenCalledWith(
       `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/signaling`);
@@ -281,6 +294,22 @@ describe('MeetingRoomComponent member flow', () => {
     expect(component.recreatePeerConnection).not.toHaveBeenCalled();
     expect(component.mediaStates.has('member')).toBe(false);
     expect(component.peers.length).toBe(1);
+    component.cleanupPeer('member');
+  }));
+
+  it('restarts a connected peer whose expected camera never decodes frames', fakeAsync(() => {
+    const pc: any = { connectionState: 'connected', iceConnectionState: 'connected', signalingState: 'stable',
+      close: () => {}, getStats: () => Promise.resolve(new Map([['v',
+        { type: 'inbound-rtp', kind: 'video', framesDecoded: 0 }]])) };
+    spyOn(window, 'RTCPeerConnection').and.returnValue(pc);
+    spyOn(component, 'recreatePeerConnection').and.returnValue(Promise.resolve());
+    component.createPeerConnection('member');
+    component.peers.find(p => p.id === 'member').videoEnabled = true;
+    pc.onconnectionstatechange();
+    for (let i = 0; i < 6; i++) { tick(4000); flushMicrotasks(); }
+    tick(1000); flushMicrotasks();
+    expect(component.recreatePeerConnection).toHaveBeenCalledWith('member', true);
+    component.cleanupPeer('member');
   }));
 
   it('renders member state while camera permission is still pending', async () => {
