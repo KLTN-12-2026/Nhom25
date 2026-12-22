@@ -8,6 +8,12 @@ import java.time.LocalDateTime;
 
 @Entity
 public class Meeting {
+    private java.time.Instant sessionStartedAt;
+    private java.time.Instant sessionDeadlineAt;
+    public java.time.Instant getSessionStartedAt() { return sessionStartedAt; }
+    public void setSessionStartedAt(java.time.Instant value) { sessionStartedAt=value; }
+    public java.time.Instant getSessionDeadlineAt() { return sessionDeadlineAt; }
+    public void setSessionDeadlineAt(java.time.Instant value) { sessionDeadlineAt=value; }
     private Boolean waitingRoomEnabled = true;
     private Boolean roomLocked = false;
     @com.fasterxml.jackson.annotation.JsonIgnore

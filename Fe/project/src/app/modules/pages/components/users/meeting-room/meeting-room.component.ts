@@ -14,6 +14,7 @@ import { ToastrService } from 'ngx-toastr';
 import { ParticipantsService } from 'src/app/services/participants.service';
 import { MeetingAiService, AiChatMessage } from 'src/app/services/meeting-ai.service';
 import { Subscription } from 'rxjs';
+import { VipService } from 'src/app/services/vip.service';
 import { PeerNegotiation } from './peer-negotiation';
 import { Admission, MeetingAdmissionService } from 'src/app/services/meeting-admission.service';
 
@@ -283,6 +284,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
   @HostListener('document:keydown.escape')
   closeGalleryPanels(): void {
+    if (this.vipDialog?.nativeElement.open) return;
     this.isMoreOpen = false;
     this.isReactionPickerOpen = false;
     this.returnToGallery();
@@ -432,6 +434,45 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
       this.toast.success('Đã cập nhật bảo mật phòng.');
     }, err => { this.securityBusy = false; this.admissionFailure(err); });
   }
+  vipAccount: any;
+  vipPlan: any;
+  vipPlanError = false;
+  showAiHelp = false;
+  @ViewChild('vipDialog') vipDialog?: ElementRef<HTMLDialogElement>;
+  private vipRefresh?: Subscription;
+  private planRequest?: Subscription;
+
+  openVip(): void {
+    const dialog = this.vipDialog?.nativeElement;
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    this.refreshVip();
+    this.loadVipPlan();
+  }
+
+  loadVipPlan(): void {
+    this.planRequest?.unsubscribe();
+    this.vipPlanError = false;
+    this.vipPlan = null;
+    this.planRequest = this.vip.plan().subscribe(plan => this.vipPlan = plan, () => this.vipPlanError = true);
+  }
+
+  @HostListener('window:focus')
+  @HostListener('document:visibilitychange')
+  refreshVisibleVip(): void {
+    if (!document.hidden && this.admitted && (this.isAiOpen || this.vipDialog?.nativeElement.open)) this.refreshVip();
+  }
+
+  @HostListener('window:storage', ['$event'])
+  onVipUpdate(event: StorageEvent): void {
+    if (event.key === 'dtu.vip.updated' && this.admitted) this.refreshVip();
+  }
+
+  refreshVip() {
+    if (this.leaving) return;
+    this.vipRefresh?.unsubscribe();
+    this.vipRefresh = this.vip.me().subscribe(value => { if (!this.leaving) this.vipAccount = value; }, () => {});
+  }
   isAiOpen = false;
   aiInput = '';
   aiLoading = false;
@@ -444,7 +485,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
 
   toggleAi() {
     this.isAiOpen = !this.isAiOpen;
-    if (this.isAiOpen) { this.isChatOpen = false; }
+    if (this.isAiOpen) { this.isChatOpen = false; this.refreshVip(); }
     this.scrollAi();
   }
 
@@ -479,12 +520,14 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
         outgoing.status = 'sent';
         this.aiMessages.push({ role: 'assistant', text: result.answer, sources: result.sources || [], scope: result.scope, coverage: result.coverage });
         this.aiLoading = false;
+        this.refreshVip();
         this.scrollAi();
       },
       error: err => {
         this.aiLoading = false;
         this.aiInput = question;
         outgoing.status = 'failed';
+        this.refreshVip();
         this.aiError = err.error && err.error.message
           ? err.error.message : err.status === 504
             ? 'AI phản hồi quá lâu. Vui lòng thử lại sau.'
@@ -544,6 +587,7 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   private reactionCounter = 0;
 
   // --- Biến quản lý hỏi ghi hình & lưu video khi rời phòng ---
+  dismissedDeadline?: string;
   showRecordStartPrompt: boolean = false;
   showSaveRecordModal: boolean = false;
   recordedBlob: Blob | null = null;
@@ -612,7 +656,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     private meetingAi: MeetingAiService,
     private cdr: ChangeDetectorRef,
     private router: Router,
-    private admissionApi: MeetingAdmissionService
+    private admissionApi: MeetingAdmissionService,
+    private vip: VipService
   ) {
     this.participantId = this.jwtService.getName();
     this.preview = new LobbyMedia(() => this.onLocalMediaChange(), () => {
@@ -1785,7 +1830,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     const current = this.roleLabel(this.participantId);
     if (previous !== current && current) this.toast.info('Vai trò hiện tại của bạn là ' + current + '.');
     if (state.ended) {
-      this.toast.info('Host đã kết thúc cuộc họp.');
+      this.toast.info(state.deadlineAt && Date.now() >= new Date(state.deadlineAt).getTime()
+        ? 'Cuộc họp đã hết thời lượng của gói.' : 'Host đã kết thúc cuộc họp.');
       this.finishExit();
       return;
     }
@@ -1820,6 +1866,10 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
     if (signal.type === 'heartbeat') {
       this.lastHeartbeat = Date.now();
       this.refreshRoles();
+      return true;
+    }
+    if (signal.type === 'meeting-time-warning') {
+      this.toast.warning('Cuộc họp còn khoảng ' + Math.max(1, Math.ceil(signal.remainingSeconds / 60)) + ' phút theo gói của người tạo.');
       return true;
     }
     if (signal.type === 'meeting-roles-updated') {
@@ -1962,6 +2012,8 @@ export class MeetingRoomComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.vipRefresh?.unsubscribe();
+    this.planRequest?.unsubscribe();
     this.cleanupRoom();
   }
 

@@ -107,21 +107,8 @@ public class MeetingService implements IMeetingService {
         // Lưu vào cơ sở dữ liệu
         Meeting savedMeeting = meetingRepo.save(meeting);
 
-        // Chuyển entity sang DTO
-        MeetingDto meetingDto = new MeetingDto();
-        meetingDto.setId(savedMeeting.getId());
-        meetingDto.setCode(savedMeeting.getCode());
-        meetingDto.setTitle(savedMeeting.getTitle());
-        meetingDto.setStartTime(savedMeeting.getStartTime());
-        meetingDto.setEndTime(savedMeeting.getEndTime());
-        meetingDto.setCreateAt(savedMeeting.getCreateAt());
-        meetingDto.setHostId(savedMeeting.getUser().getId());
-
-        meetings.put(savedMeeting.getCode(), meetingDto);
-
-        // Thêm host vào danh sách người tham gia
-        addParticipant(savedMeeting.getCode(), hostId);
-
+        // Scheduled rooms are read from the database. Do not publish a cache entry
+        // before the surrounding schedule transaction (including email) commits.
         return savedMeeting.getCode();
     }
 

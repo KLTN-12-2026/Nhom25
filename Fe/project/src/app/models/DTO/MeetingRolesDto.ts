@@ -24,6 +24,7 @@ export interface MeetingRolesDto {
   coHostId: number | null;
   version: number;
   ended: boolean;
+  deadlineAt?: string;
   participants: MeetingParticipant[];
 }
 

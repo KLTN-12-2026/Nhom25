@@ -1,7 +1,3 @@
-<div *ngIf="admitted && playbackBlocked.size" class="playback-notice" role="status">
-  Trình duyệt đang chặn phát âm thanh/video của thành viên.
-  <button type="button" (click)="resumeRemotePlayback()">Bật âm thanh cuộc họp</button>
-</div>
 <section *ngIf="!admitted" class="waiting-lobby" aria-labelledby="waiting-title">
   <div class="waiting-card prejoin-card">
     <div class="prejoin-eyebrow"><i class="fas fa-shield-alt" aria-hidden="true"></i> DTU MEET · Trước khi tham gia</div>
@@ -53,7 +49,41 @@
     </div>
   </div>
 </section>
+<dialog #vipDialog class="room-vip" aria-labelledby="room-vip-title">
+  <button type="button" class="vip-close" aria-label="Đóng thông tin VIP" (click)="vipDialog.close()">×</button>
+  <h2 id="room-vip-title">Gói thành viên VIP</h2>
+  <p *ngIf="!vipPlan && !vipPlanError" role="status">Đang tải quyền lợi…</p>
+  <p *ngIf="vipPlanError" role="alert">Chưa tải được gói VIP. <button type="button" (click)="loadVipPlan()">Thử lại</button></p>
+  <div *ngIf="vipPlan as plan">
+    <strong class="vip-price">{{ plan.priceVnd | number }} đ / {{ plan.days }} ngày</strong>
+    <p *ngIf="vipAccount?.legacyPermanent">Bạn đang dùng VIP không thời hạn.</p>
+    <p *ngIf="vipAccount?.vip && !vipAccount.legacyPermanent && vipAccount.expiresAt">VIP đến {{ vipAccount.expiresAt | date:'HH:mm dd/MM/yyyy' }}</p>
+    <table aria-label="So sánh quyền lợi">
+      <thead><tr><th>Quyền lợi</th><th>Thường</th><th>VIP</th></tr></thead>
+      <tbody>
+        <tr><td>Phòng mới</td><td>{{ plan.freeRoomMinutes }} phút</td><td>{{ plan.vipRoomMinutes }} phút</td></tr>
+        <tr><td>Chat AI / ngày</td><td>{{ plan.freeChatDaily }}</td><td>{{ plan.vipChatDaily }}</td></tr>
+        <tr><td>Tóm tắt / 30 ngày</td><td>{{ plan.freeSummary30Days }}</td><td>{{ plan.vipSummary30Days }}</td></tr>
+        <tr><td>Xuất tóm tắt Word/TXT</td><td>Không</td><td>Có</td></tr>
+      </tbody>
+    </table>
+    <p>Thời lượng phòng đang họp được giữ nguyên.</p>
+  </div>
+  <div class="vip-actions">
+    <button type="button" (click)="vipDialog.close()">Đóng</button>
+    <a *ngIf="!vipAccount?.legacyPermanent" href="/pages/components/payment" target="_blank" rel="noopener noreferrer"
+      (click)="vipDialog.close()">{{ vipAccount?.vip ? 'Gia hạn VIP' : 'Nâng cấp VIP' }} ↗ <small>(tab mới)</small></a>
+  </div>
+</dialog>
 <div class="meet-container" *ngIf="admitted">
+  <div *ngIf="roles?.deadlineAt && dismissedDeadline !== roles.deadlineAt" class="playback-notice deadline-notice" role="status">
+    Phòng kết thúc theo gói lúc {{ roles.deadlineAt | date:'HH:mm dd/MM/yyyy' }}.
+    <button type="button" class="notice-close" aria-label="Đóng thông báo giờ kết thúc" (click)="dismissedDeadline = roles.deadlineAt">×</button>
+  </div>
+  <div *ngIf="playbackBlocked.size" class="playback-notice" role="status">
+    Trình duyệt đang chặn phát âm thanh/video của thành viên.
+    <button type="button" (click)="resumeRemotePlayback()">Bật âm thanh cuộc họp</button>
+  </div>
   <!-- Header -->
   <div class="meet-header">
     <div class="logo">
@@ -144,6 +174,7 @@
       <button type="button" class="btn-decline-record" (click)="declineAutoRecord()">
         Không
       </button>
+      <button type="button" class="notice-close" aria-label="Đóng đề nghị ghi hình" (click)="declineAutoRecord()">×</button>
     </div>
   </div>
 
@@ -254,11 +285,25 @@
     <section class="chat-panel ai-panel" [class.open]="isAiOpen" [attr.aria-hidden]="!isAiOpen">
       <div class="chat-header">
         <strong>Trợ lý AI · DTU MEET</strong>
+        <button type="button" class="ai-help" aria-label="Hướng dẫn trợ lý AI" [attr.aria-expanded]="showAiHelp"
+          aria-controls="ai-help-text" (click)="showAiHelp = !showAiHelp"><i class="fas fa-info-circle" aria-hidden="true"></i></button>
         <button class="toggle-chat-btn" (click)="toggleAi()" aria-label="Đóng trợ lý AI">×</button>
       </div>
-      <p class="ai-notice">Chat riêng · Hỏi cách dùng DTU MEET hoặc tra cứu ghi chú cá nhân đã lưu, kể cả các cuộc họp trước. Bạn có thể chỉ rõ cuộc họp hiện tại hoặc ngày/tuần để tổng hợp, phân tích và đề xuất kế hoạch. Chỉ nội dung đã lưu được dùng làm nguồn.</p>
+      <div class="ai-quota">
+        <span *ngIf="vipAccount?.chat as chat" [class.low]="chat.remaining === 1" [class.empty]="!chat.remaining">
+          {{ chat.remaining ? 'Còn ' + chat.remaining + '/' + chat.limit + ' lượt hôm nay' : 'Hết lượt · Đặt lại 0h (VN)' }}
+        </span>
+        <button type="button" class="vip-badge" aria-haspopup="dialog" (click)="openVip()">
+          <i class="fas fa-crown" aria-hidden="true"></i> {{ vipAccount?.vip ? 'VIP' : vipAccount ? 'Nâng cấp' : 'Xem gói VIP' }}
+        </button>
+      </div>
+      <p id="ai-help-text" [hidden]="!showAiHelp" class="ai-notice">Chat riêng. Hỏi cách dùng DTU MEET hoặc tra cứu ghi chú cá nhân đã lưu. Nêu rõ phòng, ngày hoặc tuần để tổng hợp công việc và đề xuất kế hoạch.</p>
       <div class="chat-messages" #aiMessagesContainer role="log" aria-live="polite">
-        <p *ngIf="!aiMessages.length">Thử hỏi “Hướng dẫn đổi mật khẩu trong DTU MEET”. Để thử với dữ liệu cuộc họp, lưu một ghi chú cá nhân rồi hỏi “Tóm tắt cuộc họp hiện tại”.</p>
+        <div *ngIf="!aiMessages.length" class="ai-suggestions">
+          <strong>Tôi có thể giúp gì cho bạn?</strong>
+          <button type="button" *ngFor="let prompt of ['Tóm tắt cuộc họp hiện tại', 'Tổng hợp công việc hôm nay', 'Đề xuất kế hoạch tiếp theo']"
+            (click)="aiInput = prompt; questionInput.focus()">{{ prompt }}</button>
+        </div>
         <div *ngFor="let message of aiMessages" class="chat-message" [class.mine]="message.role === 'user'">
           <div class="message-sender"><b>{{ message.role === 'user' ? 'Bạn' : 'Trợ lý AI' }}</b></div>
           <div class="message-content ai-answer">{{ message.text }}</div>
@@ -282,7 +327,7 @@
       </div>
       <form class="chat-input" (ngSubmit)="sendAiQuestion()">
         <input name="aiQuestion" [(ngModel)]="aiInput" maxlength="2000" aria-label="Câu hỏi cho AI"
-          placeholder="Hỏi về DTU MEET hoặc ghi chú…" [disabled]="aiLoading">
+          #questionInput placeholder="Hỏi về DTU MEET hoặc ghi chú…" [disabled]="aiLoading">
         <button type="submit" aria-label="Gửi câu hỏi cho AI" [disabled]="aiLoading || !aiReady || !aiInput.trim()">
           <i class="fas fa-paper-plane"></i>
         </button>

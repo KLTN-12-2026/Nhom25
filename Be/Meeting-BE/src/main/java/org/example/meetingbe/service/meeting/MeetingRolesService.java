@@ -21,6 +21,7 @@ public class MeetingRolesService {
     private static final Logger log = LoggerFactory.getLogger(MeetingRolesService.class);
     private record Absence(String room, Long userId, Instant deadline) {}
     private final Map<String, Absence> absences = new ConcurrentHashMap<>();
+    private final Map<String,Integer> timeWarnings = new ConcurrentHashMap<>();
     private final IMeetingRepo meetings;
     private final IUserRepo users;
     private final IParticipantsRepo participants;
@@ -60,6 +61,8 @@ public class MeetingRolesService {
     private void open(Meeting meeting) {
         if (meeting.getEndTime() != null)
             throw error(HttpStatus.CONFLICT, "Cuộc họp đã kết thúc.");
+        if(meeting.getSessionDeadlineAt()!=null && !meeting.getSessionDeadlineAt().isAfter(Instant.now()))
+            throw error(HttpStatus.CONFLICT,"Cuộc họp đã hết thời lượng của gói.");
     }
 
     private Participants membership(Meeting meeting, Long userId) {
@@ -125,7 +128,7 @@ public class MeetingRolesService {
                 }).toList();
         return new MeetingRolesDto(meeting.getId(), meeting.getCode(), meeting.getCreator().getId(),
                 meeting.getUser().getId(), coHostId(meeting), meeting.getRolesVersion(),
-                meeting.getEndTime() != null, members);
+                meeting.getEndTime() != null, members, meeting.getSessionDeadlineAt());
     }
 
     private void publish(String room) {
@@ -150,6 +153,13 @@ public class MeetingRolesService {
                 open(meeting);
                 User actor = user(name);
                 admission.requireAdmission(meeting, actor);
+                if(meeting.getSessionStartedAt()==null) {
+                    Instant started=Instant.now();
+                    meeting.setSessionStartedAt(started);
+                    // Freeze the creator's plan for this session, including after a Host transfer or VIP expiry.
+                    int minutes=org.example.meetingbe.service.vip.VipPolicy.roomMinutes(meeting.getCreator());
+                    meeting.setSessionDeadlineAt(started.plus(Duration.ofMinutes(minutes)));
+                }
                 joined(meeting, actor);
                 boolean returning = !sessions.online(room, actor.getId());
                 if (returning && meeting.getCreator().getId().equals(actor.getId())
@@ -325,6 +335,8 @@ public class MeetingRolesService {
     }
 
     void expireDisconnected(Instant now) {
+        for(String room:sessions.all().stream().map(MeetingRoomSessions.Connection::room).distinct().toList())
+            enforceDuration(room,now);
         // Detect dead sockets even when the network never delivers a TCP close frame.
         for (MeetingRoomSessions.Connection connection : sessions.all()) {
             synchronized (sessions.lock(connection.room())) {
@@ -349,6 +361,34 @@ public class MeetingRolesService {
                     log.warn("Will retry disconnected participant cleanup in room {}", absence.room(), e);
                 }
             }
+        }
+    }
+
+    void enforceDuration(String room,Instant now) {
+        synchronized(sessions.lock(room)) {
+            try {
+                boolean ended=Boolean.TRUE.equals(transactions.execute(status->{
+                    Meeting meeting=locked(room);Instant deadline=meeting.getSessionDeadlineAt();
+                    if(meeting.getEndTime()!=null || deadline==null)return false;
+                    long seconds=Duration.between(now,deadline).getSeconds();
+                    if(seconds>0) {
+                        int level=seconds<=60?60:seconds<=300?300:0;
+                        if(level>0 && !Objects.equals(timeWarnings.get(room),level)) {
+                            timeWarnings.put(room,level);
+                            sessions.broadcast(room,Map.of("type","meeting-time-warning","roomId",room,"remainingSeconds",seconds));
+                        }
+                        return false;
+                    }
+                    Long oldHost=meeting.getUser().getId(),oldCoHost=coHostId(meeting);
+                    meeting.setEndTime(LocalDateTime.now());meeting.setActive(false);meeting.setCoHost(null);
+                    for(var connection:sessions.inRoom(room).stream().collect(java.util.stream.Collectors.toMap(
+                            MeetingRoomSessions.Connection::userId,c->c,(a,b)->a)).values()) {
+                        markLeft(meeting,connection.userId());admission.revoke(meeting,connection.userId());
+                    }
+                    record(meeting,oldHost,"DURATION_LIMIT",oldHost,oldCoHost);return true;
+                }));
+                if(ended) {publish(room);sessions.closeUser(room,null);timeWarnings.remove(room);}
+            }catch(RuntimeException e){log.warn("Will retry room duration enforcement for {}",room,e);}
         }
     }
 

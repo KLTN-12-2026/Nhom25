@@ -10,6 +10,7 @@ import { MeetingService } from 'src/app/services/meeting.service';
 import { ParticipantsService } from 'src/app/services/participants.service';
 import { MeetingAiService } from 'src/app/services/meeting-ai.service';
 import { MeetingAdmissionService } from 'src/app/services/meeting-admission.service';
+import { VipService } from 'src/app/services/vip.service';
 
 describe('Responsive meeting gallery', () => {
   let fixture: ComponentFixture<MeetingRoomComponent>;
@@ -19,6 +20,7 @@ describe('Responsive meeting gallery', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({ imports: [CommonModule, FormsModule], declarations: [MeetingRoomComponent],
       schemas: [NO_ERRORS_SCHEMA], providers: [
+        { provide: VipService, useValue: {} },
         { provide: JwtService, useValue: { getName: () => 'host' } },
         { provide: MeetingService, useValue: {} }, { provide: ParticipantsService, useValue: {} },
         { provide: MeetingAiService, useValue: {} }, { provide: MeetingAdmissionService, useValue: {} },

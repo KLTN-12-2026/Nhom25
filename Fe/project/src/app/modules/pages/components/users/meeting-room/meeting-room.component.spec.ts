@@ -36,13 +36,37 @@ describe('MeetingRoomComponent member flow', () => {
       { detectChanges: () => {} } as any,
       { navigate: () => {} } as any,
       { status: () => of({ status: 'APPROVED' }), ticket: () => of({ ticket: 'once' }),
-        pending: () => of([]) } as any
+        pending: () => of([]) } as any,
+      {me: () => of({})} as any
     );
     const media = new Promise<void>(resolve => resolveMedia = resolve);
     spyOn(component, 'startWebRTC').and.returnValue(media);
     initialization = component.ngOnInit();
     await Promise.resolve();
     await component.joinMeeting();
+  });
+
+  it('keeps the meeting and draft while viewing VIP and rechecks entitlements on payment', () => {
+    const vip = (component as any).vip;
+    vip.plan = () => of({days: 30});
+    vip.me = jasmine.createSpy('me').and.returnValues(of({vip: false}), of({vip: true}));
+    component.admitted = true;
+    component.aiInput = 'Ghi chú hôm nay';
+    const dialog = document.createElement('dialog');
+    document.body.appendChild(dialog);
+    component.vipDialog = {nativeElement: dialog};
+    try {
+      component.openVip();
+      expect(dialog.open).toBe(true);
+      expect(component.vipAccount.vip).toBe(false);
+      dialog.close();
+      component.onVipUpdate(new StorageEvent('storage', {key: 'dtu.vip.updated'}));
+      expect(component.vipAccount.vip).toBe(true);
+      expect(component.aiInput).toBe('Ghi chú hôm nay');
+      expect(component.admitted).toBe(true);
+      expect(socket.close).not.toHaveBeenCalled();
+      expect(service.leaveMeeting).not.toHaveBeenCalled();
+    } finally { dialog.remove(); }
   });
 
   afterEach(async () => {
