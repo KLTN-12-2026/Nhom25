@@ -34,7 +34,7 @@ import { SharedModule } from './modules/shared/shared.module';
     PagesModule,
     SharedModule,
     SupportiveModule,
-    ToastrModule.forRoot(),
+    ToastrModule.forRoot({ closeButton: true }),
     AngularFireModule.initializeApp(environment.firebaseConfig),
     AuthRoutingModule,
     PagesRoutingModule,

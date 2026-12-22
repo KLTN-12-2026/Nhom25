@@ -17,7 +17,7 @@ import { ToastrModule } from 'ngx-toastr';
   imports: [
     CommonModule,
     AuthRoutingModule,
-    ToastrModule.forRoot(),
+    ToastrModule,
   ],
   exports: [
     AuthHeaderComponent,

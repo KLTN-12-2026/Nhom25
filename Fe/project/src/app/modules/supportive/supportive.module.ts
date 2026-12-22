@@ -18,7 +18,7 @@ import { ToastrModule } from 'ngx-toastr';
   imports: [
     CommonModule,
     SupportiveRoutingModule,
-    ToastrModule.forRoot(),
+    ToastrModule,
   ]
 })
 export class SupportiveModule { }

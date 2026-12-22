@@ -24,7 +24,7 @@ import { ToastrModule } from 'ngx-toastr';
     FormsModule,
     AuthRoutingModule,
     ReactiveFormsModule,
-    ToastrModule.forRoot(),
+    ToastrModule,
   ],
   exports: [
     HeaderComponent,

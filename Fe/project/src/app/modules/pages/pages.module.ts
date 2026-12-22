@@ -15,7 +15,7 @@ import { PagesRoutingModule } from './pages-routing.module';
     PagesRoutingModule,
     LayoutModule,
     FormsModule,
-    ToastrModule.forRoot(),
+    ToastrModule,
 
   ],
   exports: [

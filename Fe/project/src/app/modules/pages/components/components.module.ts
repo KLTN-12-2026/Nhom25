@@ -54,7 +54,7 @@ import { MeetingParticipantsComponent } from './users/meeting-participants/meeti
     LayoutModule,
     FormsModule,
     ReactiveFormsModule,
-    ToastrModule.forRoot(),
+    ToastrModule,
   ]
 })
 export class ComponentsModule { }

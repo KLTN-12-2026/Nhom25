@@ -10,7 +10,7 @@ import { ToastrModule } from 'ngx-toastr';
   imports: [
     CommonModule,
     FormsModule,
-    ToastrModule.forRoot(),
+    ToastrModule,
 
   ]
 })
