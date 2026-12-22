@@ -18,7 +18,7 @@ describe('Meeting history data flow', () => {
     storage = { upload: jasmine.createSpy('upload').and.returnValue(Promise.resolve()),
       ref: () => ({ getDownloadURL: () => of('https://storage.example.test/record.webm') }) };
     component = new MeetingHistoryComponent({} as any, records, participants,
-      jasmine.createSpyObj('toast', ['error', 'success']), user, {} as any, storage);
+      jasmine.createSpyObj('toast', ['error', 'success']), user, {} as any, storage, {me: () => of({})} as any);
   });
   it('loads own history without a separate profile request', () => {
     component.ngOnInit();

@@ -21,15 +21,19 @@ public class MeetingSummariesController {
     private final IParticipantsRepo participants;
     private final GeminiMeetingService ai;
     private final org.example.meetingbe.service.meeting.MeetingResourceAccess access;
+    private final org.example.meetingbe.service.vip.VipQuotaService quota;
+    private final java.util.concurrent.Semaphore slots=new java.util.concurrent.Semaphore(2);
     public MeetingSummariesController(IMeetingSummariesRepo summaries, IMeetingRepo meetings,
             IUserRepo users, IParticipantsRepo participants, GeminiMeetingService ai,
-            org.example.meetingbe.service.meeting.MeetingResourceAccess access) {
+            org.example.meetingbe.service.meeting.MeetingResourceAccess access,
+            org.example.meetingbe.service.vip.VipQuotaService quota) {
         this.summaries = summaries;
         this.meetings = meetings;
         this.users = users;
         this.participants = participants;
         this.ai = ai;
         this.access = access;
+        this.quota=quota;
     }
     public record SummaryView(Long id, String summary, String transcript, LocalDateTime createdAt) {}
     private SummaryView view(MeetingSummaries value) {
@@ -66,13 +70,34 @@ public class MeetingSummariesController {
                 "ogg", "audio/ogg", "flac", "audio/flac", "m4a", "audio/mp4", "mp4", "video/mp4").get(extension);
         if (mime == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "Hỗ trợ MP3, WAV, WEBM, OGG, FLAC, M4A và MP4.");
-        GeminiMeetingService.Result result = ai.summarize(audio.getBytes(), mime);
-        MeetingSummaries saved = new MeetingSummaries();
-        saved.setMeeting(meeting);
-        saved.setSummary(result.summary());
-        saved.setTranscript(result.transcript());
-        saved.setCreateAt(LocalDateTime.now());
-        return view(summaries.save(saved));
+        if(!slots.tryAcquire())throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Đang xử lý nhiều bản ghi. Vui lòng thử lại sau.");
+        Long reservation=null;boolean success=false;
+        try {
+            reservation=quota.reserve(users.findByUserName(auth.getName()).getId(),"SUMMARY");
+            GeminiMeetingService.Result result = ai.summarize(audio.getBytes(), mime);
+            MeetingSummaries saved = new MeetingSummaries();
+            saved.setMeeting(meeting);saved.setSummary(result.summary());saved.setTranscript(result.transcript());
+            saved.setCreateAt(LocalDateTime.now());
+            SummaryView reply=view(summaries.save(saved));success=true;return reply;
+        } finally {
+            try {if(reservation!=null)quota.finish(reservation,success);}finally{slots.release();}
+        }
+    }
+    @GetMapping("/{meetingId}/summary/export")
+    public ResponseEntity<byte[]> export(@PathVariable Long meetingId,@RequestParam(defaultValue="docx") String format,Authentication auth) throws IOException {
+        Meeting meeting=authorize(meetingId,auth);
+        if(!Boolean.TRUE.equals(users.findByUserName(auth.getName()).getVip()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Xuất tóm tắt và lời thoại dành cho VIP. Bạn vẫn có thể xem kết quả.");
+        if(!Set.of("txt","docx").contains(format))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Chọn Word hoặc TXT.");
+        var summary=summaries.findFirstByMeetingIdOrderByCreateAtDescIdDesc(meetingId)
+            .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Chưa có tóm tắt được lưu."));
+        String text="DTU MEET — "+meeting.getTitle()+"\nNgày tạo: "+summary.getCreateAt()+"\n\nTÓM TẮT\n"+summary.getSummary()
+            +"\n\nLỜI THOẠI\n"+Objects.toString(summary.getTranscript(),"");
+        byte[] bytes="docx".equals(format)?org.example.meetingbe.service.meeting.MeetingDocument.toDocx(text)
+            :("\ufeff"+text).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String mime="docx".equals(format)?"application/vnd.openxmlformats-officedocument.wordprocessingml.document":"text/plain;charset=UTF-8";
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(mime)).cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"DTU-Meet-summary-"+meetingId+"."+format+"\"").body(bytes);
     }
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<Map<String, String>> error(ResponseStatusException e) {

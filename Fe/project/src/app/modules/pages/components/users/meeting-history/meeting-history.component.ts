@@ -9,6 +9,7 @@ import * as RecordRTC from 'recordrtc';
 import { Meeting } from '../../../../../models/Meeting';
 import { AngularFireStorage } from '@angular/fire/storage';
 import { MeetingSummariesService, MeetingAISummary } from 'src/app/services/meeting-summaries.service';
+import { VipService } from 'src/app/services/vip.service';
 
 @Component({
   selector: 'app-meeting-history',
@@ -41,6 +42,20 @@ export class MeetingHistoryComponent implements OnInit {
   aiReading = false;
   recordSaving = false;
   aiError = '';
+  vipAccount: any;
+  exportingSummary = false;
+  exportSummary(format: 'txt' | 'docx') {
+    if (!this.aiResult || this.exportingSummary || !this.vipAccount?.canExportSummary) return;
+    this.exportingSummary = true;
+    this.summaries.exportSummary(this.meetId, format).subscribe(blob => {
+      const url = URL.createObjectURL(blob); const a = document.createElement('a');
+      a.href = url; a.download = `DTU-Meet-summary-${this.meetId}.${format}`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000); this.exportingSummary = false;
+    }, err => {
+      this.exportingSummary = false;
+      this.toast.error(err.status === 403 ? 'VIP đã hết hạn hoặc chưa có quyền xuất. Vui lòng kiểm tra gói VIP.' : 'Không xuất được tóm tắt. Vui lòng thử lại.');
+    });
+  }
   meetFile: any=null;
   private recorder: RecordRTC | null = null;
 
@@ -72,6 +87,7 @@ export class MeetingHistoryComponent implements OnInit {
     private userService: UserService,
     private summaries: MeetingSummariesService,
     private storage: AngularFireStorage,
+    private vip: VipService,
   ) {
     this.form = new FormGroup({
       joinAt: new FormControl(''),
@@ -92,6 +108,7 @@ export class MeetingHistoryComponent implements OnInit {
   }
 
   getIdBlog(item) {
+    this.vip.me().subscribe(value => this.vipAccount = value, () => this.vipAccount = null);
     this.showDownloadFormats = false;
     this.selectedFile = null;
     this.aiResult = null;
@@ -197,6 +214,7 @@ export class MeetingHistoryComponent implements OnInit {
       this.aiLoading = false;
       if (this.meetId === meetingId) this.aiResult = result;
       this.toast.success('Đã tạo và lưu bản tóm tắt AI.');
+      this.vip.me().subscribe(value => this.vipAccount = value, () => {});
     }, err => {
       this.aiLoading = false;
       if (this.meetId === meetingId) {

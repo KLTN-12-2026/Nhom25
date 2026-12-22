@@ -142,6 +142,11 @@
         <div *ngIf="aiError" class="alert alert-danger" role="alert">{{ aiError }}</div>
         <section *ngIf="aiResult" class="border rounded p-3 mb-3">
           <h5>Tóm tắt cuộc họp</h5>
+          <div class="mb-2" *ngIf="vipAccount?.canExportSummary; else summaryLocked">
+            <button class="btn btn-outline-danger btn-sm mr-2" [disabled]="exportingSummary" (click)="exportSummary('docx')">Tải Word</button>
+            <button class="btn btn-outline-danger btn-sm" [disabled]="exportingSummary" (click)="exportSummary('txt')">Tải TXT</button>
+          </div>
+          <ng-template #summaryLocked><p><a routerLink="/pages/components/payment">Nâng cấp VIP để xuất tóm tắt và lời thoại</a></p></ng-template>
           <p class="text-muted">Kết quả do AI tạo; hãy kiểm tra lại quyết định và công việc trước khi sử dụng.</p>
           <div style="white-space: pre-wrap; overflow-wrap: anywhere">{{ aiResult.summary }}</div>
           <details class="mt-3" *ngIf="aiResult.transcript">

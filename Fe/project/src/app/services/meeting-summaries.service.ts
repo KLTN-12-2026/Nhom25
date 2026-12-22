@@ -29,4 +29,7 @@ export class MeetingSummariesService {
     return this.http.post<MeetingAISummary>(`${this.url}/upload-audio`, form,
       { headers: this.jwt.generateHeader() });
   }
+  exportSummary(meetingId: number, format: 'txt' | 'docx') {
+    return this.http.get(`${this.url}/${meetingId}/summary/export`, {params: {format}, responseType: 'blob', headers: this.jwt.generateHeader()});
+  }
 }

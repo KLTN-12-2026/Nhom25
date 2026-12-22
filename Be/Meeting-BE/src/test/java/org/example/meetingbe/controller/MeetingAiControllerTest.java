@@ -14,7 +14,8 @@ class MeetingAiControllerTest {
     IMeetingRepo meetings = mock(IMeetingRepo.class); IUserRepo users = mock(IUserRepo.class);
     IParticipantsRepo participants = mock(IParticipantsRepo.class);
     MeetingRagService rag = mock(MeetingRagService.class); MeetingResourceAccess access = mock(MeetingResourceAccess.class);
-    MeetingAiController controller = new MeetingAiController(meetings, users, participants, access, rag);
+    org.example.meetingbe.service.vip.VipQuotaService quota=mock(org.example.meetingbe.service.vip.VipQuotaService.class);
+    MeetingAiController controller = new MeetingAiController(meetings, users, participants, access, rag, quota);
     Meeting room; User user;
     @BeforeEach void setup() {
         room = new Meeting(); room.setId(1L); user = new User(); user.setId(2L);
