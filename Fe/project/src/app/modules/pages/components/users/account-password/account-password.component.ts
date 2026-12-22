@@ -50,12 +50,14 @@ export class AccountPasswordComponent implements OnDestroy {
     this.error = ''; this.notice = 'OTP đã được gửi. Mã có hiệu lực 5 phút, tối đa 5 lần nhập sai.';
   }
   resend(): void {
+    this.now = Date.now();
     if (this.busy || this.remaining || this.expired) return;
     this.busy = true; this.error = '';
     this.request = this.users.resendPasswordChange(this.requestId).subscribe(
       value => this.accept(value), err => this.failure(err));
   }
   confirm(): void {
+    this.now = Date.now();
     if (this.busy || this.expired) return;
     this.otp.markAsTouched(); if (this.otp.invalid) return;
     this.busy = true; this.error = '';

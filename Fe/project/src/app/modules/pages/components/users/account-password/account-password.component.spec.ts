@@ -42,4 +42,18 @@ describe('AccountPasswordComponent', () => {
     component.send(); component.otp.setValue('123456'); component.expiresAt = Date.now() - 1;
     component.confirm(); expect(users.confirmPasswordChange).not.toHaveBeenCalled();
   });
+  it('uses the current clock for resend even before the next display timer tick', () => {
+    const clock = spyOn(Date, 'now').and.returnValue(1000000);
+    component.send();
+    clock.and.returnValue(component.resendAt + 1);
+    component.resend();
+    expect(users.resendPasswordChange).toHaveBeenCalledWith('request');
+  });
+  it('rejects an expired OTP even when the displayed clock is stale', () => {
+    const clock = spyOn(Date, 'now').and.returnValue(1000000);
+    component.send(); component.otp.setValue('123456');
+    clock.and.returnValue(component.expiresAt + 1);
+    component.confirm();
+    expect(users.confirmPasswordChange).not.toHaveBeenCalled();
+  });
 });
