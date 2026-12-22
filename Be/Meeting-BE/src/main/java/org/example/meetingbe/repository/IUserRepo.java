@@ -41,6 +41,12 @@ public interface IUserRepo extends JpaRepository<User, Long> {
     @Query("SELECT COUNT(u) FROM User u WHERE FUNCTION('YEAR', u.createAt) = :year")
     long countByYear(int year);
     long countByIsVipTrue();
+    @Query("select count(u) from User u where u.isVip=true or u.vipExpiresAt>:now or u.rewardVipExpiresAt>:now")
+    long countEffectiveVip(@Param("now") java.time.Instant now);
+    @Query("select u from User u where u.isVip=true or u.vipExpiresAt>:now or u.rewardVipExpiresAt>:now")
+    List<User> effectiveVip(@Param("now") java.time.Instant now);
+    @Query("select u from User u where (u.isVip is null or u.isVip=false) and (u.vipExpiresAt is null or u.vipExpiresAt<=:now) and (u.rewardVipExpiresAt is null or u.rewardVipExpiresAt<=:now)")
+    List<User> effectiveNormal(@Param("now") java.time.Instant now);
     List<User> getAllByIsVipTrue();
     List<User> getAllByIsVipFalse();
     Page<User> getAllByStatusTrue(Pageable pageable);

@@ -120,18 +120,18 @@ public class UserService implements IUserService {
 
     @Override
     public long countVipUsers() {
-        Long count = userRepo.countByIsVipTrue();
+        Long count = userRepo.countEffectiveVip(java.time.Instant.now());
         return count != null ? count : 0L;
     }
 
     @Override
     public List<User> getVipUsers() {
-        return userRepo.getAllByIsVipTrue();
+        return userRepo.effectiveVip(java.time.Instant.now());
     }
 
     @Override
     public List<User> getNormalUsers() {
-        return userRepo.getAllByIsVipFalse();
+        return userRepo.effectiveNormal(java.time.Instant.now());
     }
     public List<Integer> getAllYears() {
         return userRepo.findAllYears();

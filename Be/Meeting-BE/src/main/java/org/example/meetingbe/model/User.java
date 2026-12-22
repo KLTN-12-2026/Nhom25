@@ -209,11 +209,23 @@ public class User {
         this.userName = userName;
     }
 
+    private java.time.Instant vipExpiresAt;
+    public java.time.Instant getVipExpiresAt() { return vipExpiresAt; }
+    public void setVipExpiresAt(java.time.Instant value) { vipExpiresAt=value; }
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isLegacyVip() { return Boolean.TRUE.equals(isVip); }
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public java.time.Instant getEffectiveVipExpiresAt() {
+        if(vipExpiresAt==null) return rewardVipExpiresAt;
+        if(rewardVipExpiresAt==null) return vipExpiresAt;
+        return vipExpiresAt.isAfter(rewardVipExpiresAt)?vipExpiresAt:rewardVipExpiresAt;
+    }
     private java.time.Instant rewardVipExpiresAt;
     public java.time.Instant getRewardVipExpiresAt() { return rewardVipExpiresAt; }
     public void setRewardVipExpiresAt(java.time.Instant value) { rewardVipExpiresAt=value; }
     public Boolean getVip() {
-        return Boolean.TRUE.equals(isVip) || (rewardVipExpiresAt != null && rewardVipExpiresAt.isAfter(java.time.Instant.now()));
+        java.time.Instant expires=getEffectiveVipExpiresAt();
+        return isLegacyVip() || (expires != null && expires.isAfter(java.time.Instant.now()));
     }
 
     public void setVip(Boolean vip) {

@@ -26,7 +26,8 @@ class MeetingRewardServiceTest {
     Meeting meeting;
 
     @BeforeEach void setup() {
-        service=new MeetingRewardService(accounts,attendance,entries,gifts,rules,claims,users,legacy);
+        service=new MeetingRewardService(accounts,attendance,entries,gifts,rules,claims,users,legacy,
+            new org.example.meetingbe.service.vip.VipEntitlementService(users,mock(VipGrantRepository.class),mock(jakarta.persistence.EntityManager.class)));
         user=new User();user.setId(1L);user.setUserName("learner");user.setVip(false);
         meeting=new Meeting();meeting.setId(5L);meeting.setCode("room");
         account=new RewardAccount();account.userId=1L;

@@ -20,11 +20,14 @@ public class MeetingRewardService {
     private final RewardClaimRepository claims;
     private final IUserRepo users;
     private final UserStreakRepository legacy;
+    private final org.example.meetingbe.service.vip.VipEntitlementService vip;
     public MeetingRewardService(RewardAccountRepository accounts, RewardAttendanceRepository attendance,
             RewardEntryRepository entries, RewardGiftRepository gifts, RewardRulesRepository rules,
-            RewardClaimRepository claims, IUserRepo users, UserStreakRepository legacy) {
+            RewardClaimRepository claims, IUserRepo users, UserStreakRepository legacy,
+            org.example.meetingbe.service.vip.VipEntitlementService vip) {
         this.accounts=accounts; this.attendance=attendance; this.entries=entries;
         this.gifts=gifts; this.rules=rules; this.claims=claims; this.users=users; this.legacy=legacy;
+        this.vip=vip;
     }
     private boolean admin(User user) {
         return user.getRoles().stream().anyMatch(r -> "ADMIN".equalsIgnoreCase(r.getRoleName()));
@@ -109,7 +112,7 @@ public class MeetingRewardService {
                 "isAdmin",admin(user),"rules",rules(),"gifts",gifts.findAll().stream().filter(g -> g.active).toList(),
                 "history",entries.findTop100ByUserIdOrderByIdDesc(user.getId()),
                 "claims",claims.findTop100ByUserIdOrderByIdDesc(user.getId()),
-                "vipExpiresAt",Objects.toString(user.getRewardVipExpiresAt(),""),
+                "vipExpiresAt",Objects.toString(user.getEffectiveVipExpiresAt(),""),
                 "attendance",attendance.findTop30ByUserIdOrderByIdDesc(user.getId()).stream().map(visit -> {
                     String status=visit.credited ? "Đã cộng điểm" : visit.connectedAt!=null ? "Đang tham gia"
                             : visit.seconds<rules().minimumMinutes*60L ? "Chưa đủ thời gian"
@@ -126,12 +129,9 @@ public class MeetingRewardService {
         if(!gift.active || gift.cost<1) throw bad("Quà hiện không thể đổi.");
         if(a.balance<gift.cost) throw bad("Bạn chưa đủ điểm để đổi quà này.");
         if("VIP".equals(gift.type)) {
-            if(Boolean.TRUE.equals(user.getVip()) && user.getRewardVipExpiresAt()==null)
+            if(user.isLegacyVip())
                 throw bad("Tài khoản đã có VIP không thời hạn.");
-            Instant start=user.getRewardVipExpiresAt()!=null && user.getRewardVipExpiresAt().isAfter(Instant.now())
-                    ? user.getRewardVipExpiresAt():Instant.now();
-            user.setRewardVipExpiresAt(start.plus(Duration.ofDays(gift.vipDays)));
-            users.save(user);
+            vip.grant(user.getId(),gift.vipDays,"REWARD","reward:"+UUID.randomUUID());
         } else if(claims.existsByUserIdAndGiftId(user.getId(),giftId)) {
             throw bad("Bạn đã sở hữu huy hiệu này.");
         }
