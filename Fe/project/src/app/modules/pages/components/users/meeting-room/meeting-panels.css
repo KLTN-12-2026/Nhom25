@@ -1,0 +1,118 @@
+.ai-panel.open { width: 340px; flex-shrink: 0; }
+.ai-notice { padding: 12px; margin: 0; font-size: 12px; color: #526072; background: #edf4ff; }
+.ai-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-error { color: #b42318; }
+.ai-panel .chat-messages { min-height: 0; }
+@media (max-width: 768px) {
+  .ai-panel.open { width: 100%; }
+}
+
+.meeting-note-panel {
+  position: fixed;
+  right: 1rem;
+  bottom: 5.5rem;
+  z-index: 30;
+  width: min(22rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 6.5rem);
+  overflow: auto;
+  padding: 1rem;
+  color: #202124;
+  background: #fff;
+  border-radius: 0.75rem;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+}
+
+.meeting-note-positioned {
+  right: auto;
+  bottom: auto;
+}
+
+.meeting-note-handle {
+  flex: 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.meeting-note-handle:active {
+  cursor: grabbing;
+}
+
+.meeting-note-panel .toggle-chat-btn {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: 0.5rem;
+  font-size: 1.25rem;
+  line-height: 1;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.meeting-note-panel .toggle-chat-btn:hover,
+.meeting-note-panel .toggle-chat-btn:focus-visible {
+  background-color: #d93025;
+  color: #fff;
+  box-shadow: 0 3px 8px rgba(217, 48, 37, 0.35);
+  transform: translateY(-2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meeting-note-panel .toggle-chat-btn {
+    transition: none;
+  }
+
+  .meeting-note-panel .toggle-chat-btn:hover,
+  .meeting-note-panel .toggle-chat-btn:focus-visible {
+    transform: none;
+  }
+}
+
+.meeting-note-panel textarea {
+  display: block;
+  width: 100%;
+  margin: 0.4rem 0 0.75rem;
+  resize: vertical;
+}
+
+.meeting-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.meeting-note-actions .btn {
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+}
+.waiting-lobby { min-height: 85vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: #f5f6fa; }
+.waiting-card { max-width: 540px; width: 100%; padding: 32px; background: white; border-radius: 16px; box-shadow: 0 8px 30px #172b4d18; text-align: center; }
+.waiting-card > i { font-size: 36px; color: #c53240; }
+.waiting-card h1 { font-size: 25px; margin: 18px 0; }
+.waiting-card button, .meeting-security button { border: 1px solid #c53240; border-radius: 6px; padding: 8px 12px; margin: 5px; background: white; color: #a51e31; cursor: pointer; }
+.waiting-card button:disabled, .meeting-security button:disabled { opacity: .5; cursor: default; }
+.waiting-card input, .meeting-security input[type=password] { display: block; width: 100%; border: 1px solid #bbb; padding: 9px; border-radius: 6px; }
+.meeting-security { position: absolute; z-index: 1100; top: 80px; right: 16px; width: min(430px, calc(100% - 32px)); max-height: calc(100vh - 180px); overflow: auto; padding: 18px; background: white; color: #222; border: 1px solid #ddd; border-radius: 12px; box-shadow: 0 8px 30px #0003; }
+.security-heading, .waiting-person { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.waiting-person { border-bottom: 1px solid #eee; padding: 8px 0; }
+.waiting-person span { flex: 1; overflow-wrap: anywhere; }
+.waiting-person small, .meeting-security label { display: block; }
+.meeting-security fieldset { margin-top: 16px; border-top: 1px solid #ddd; padding-top: 12px; }
+.meeting-security legend { font-size: 17px; }
+.meeting-security p { font-size: 13px; }
+.media-status { position: absolute; top: 12px; left: 12px; right: 12px; z-index: 3; padding: 8px; color: white; background: #000b; border-radius: 6px; font-size: 13px; }
+.media-status button { margin-left: 8px; }
+.playback-notice { padding: 12px 20px; background: #fff3d6; color: #714d00; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; }
+.playback-notice button { border: 0; border-radius: 8px; padding: 10px 16px; background: #bf3040; color: #fff; cursor: pointer; }
+.meet-container .playback-notice { flex-shrink: 0; }
+.meet-container .deadline-notice { position: relative; padding: 9px 46px; min-height: 42px; text-align: center; }
+.meet-container button.notice-close {
+  display: inline-grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px;
+  padding: 0; border: 0; border-radius: 50%; cursor: pointer; background: transparent;
+  color: inherit; font: 24px/1 Arial, sans-serif;
+}
+.deadline-notice .notice-close { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); }
+.meet-container button.notice-close:hover { background: rgba(30, 41, 59, .1); }
+.meet-container button.notice-close:focus-visible { outline: 2px solid currentColor; }

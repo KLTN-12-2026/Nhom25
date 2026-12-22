@@ -1,0 +1,22 @@
+.ai-help, .vip-close { border: 0; background: transparent; color: #506482; cursor: pointer; padding: 6px 10px; }
+.ai-help { margin-left: auto; }
+.ai-quota { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding: 6px 12px; font-size: 13px; background: #f5f8fc; color: #384e6b; }
+.ai-quota .low { color: #985300; }
+.ai-quota .empty { color: #b52235; }
+.vip-badge { margin-left: auto; border: 1px solid #edd598; background: #fff6dc; color: #794908; padding: 5px 10px; border-radius: 16px; white-space: nowrap; cursor: pointer; }
+.ai-suggestions { display: grid; gap: 9px; padding: 18px 4px; font-size: 15px; color: #253955; }
+.ai-suggestions button { background: white; color: #324b70; border: 1px solid #d8e2ed; border-radius: 12px; padding: 10px; font-size: 14px; text-align: left; cursor: pointer; }
+.ai-suggestions button:hover { background: #edf4ff; border-color: #98b4dc; }
+.room-vip { width: min(450px, 94vw); max-height: 90vh; overflow: auto; box-sizing: border-box; padding: 22px; border: none; border-radius: 18px; color: #24364e; background: white; font-size: 14px; box-shadow: 0 16px 60px #11203940; }
+.room-vip::backdrop { background: rgba(10, 22, 40, .46); }
+.room-vip h2 { font-size: 20px; margin: 4px 34px 8px 0; }
+.vip-close { float: right; font-size: 24px; line-height: 1; }
+.vip-price { font-size: 18px; color: #bd2538; }
+.room-vip p { margin: 10px 0; color: #51617a; }
+.room-vip table { margin: 16px 0; width: 100%; border-collapse: collapse; }
+.room-vip th, .room-vip td { padding: 10px 5px; border-bottom: 1px solid #e8edf4; text-align: center; }
+.room-vip tr > :first-child { text-align: left; }
+.room-vip tr > :last-child { background: #fff5f5; color: #ac2436; font-weight: 600; }
+.vip-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
+.vip-actions button, .vip-actions a { border: 0; border-radius: 9px; background: #edf1f7; padding: 10px 14px; cursor: pointer; }
+.vip-actions a { background: #c32d40; color: white; text-decoration: none; }

@@ -34,7 +34,17 @@ export interface FloatingReaction {
 @Component({
   selector: 'app-meeting-room',
   templateUrl: './meeting-room.component.html',
-  styleUrls: ['./meeting-room.component.css', './meeting-room-features.css', './meeting-toolbar.css', './meeting-gallery.css', './meeting-prejoin.css', './meeting-network.css']
+  styleUrls: [
+    './meeting-room.component.css',
+    './meeting-chat-controls.css',
+    './meeting-panels.css',
+    './meeting-ai-vip.css',
+    './meeting-room-features.css',
+    './meeting-toolbar.css',
+    './meeting-gallery.css',
+    './meeting-prejoin.css',
+    './meeting-network.css'
+  ]
 })
 export class MeetingRoomComponent implements OnInit, OnDestroy {
   iceStatus: 'loading' | 'stun-only' | 'configured' | 'error' = 'loading';
