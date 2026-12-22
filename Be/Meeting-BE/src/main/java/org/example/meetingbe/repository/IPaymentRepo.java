@@ -11,6 +11,7 @@ import java.util.List;
 
 @Repository
 public interface IPaymentRepo extends JpaRepository<Payment, Long> {
+    java.util.Optional<Payment> findByReference(String reference);
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payment p where p.reference = :ref")
     java.util.Optional<Payment> findOrder(@Param("ref") String reference);

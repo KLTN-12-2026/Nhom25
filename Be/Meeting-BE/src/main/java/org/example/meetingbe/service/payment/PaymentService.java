@@ -67,13 +67,6 @@ public class PaymentService implements IPaymentService {
         return paymentRepo.findAllYears();
     }
 
-    @Override
-    public Payment addNewPayment(String userName){
-        User user = userRepo.findByUserName(userName);
-        Payment payment = new Payment(1000000d, true, LocalDateTime.now(), user);
-        paymentRepo.save(payment);
-        return payment;
-    }
 
     @Override
     public Double getTotalSpentByUser(Long userId) {

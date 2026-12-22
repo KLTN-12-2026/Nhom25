@@ -7,7 +7,19 @@
                 <i class="fas fa-arrow-left"></i> Quay lại
             </button>
             <h3 class="profile-title"><strong>ĐĂNG KÝ THÀNH VIÊN VIP</strong></h3>
-            <table class="benefit-table">
+            <p *ngIf="loading" role="status">Đang tải gói VIP…</p>
+            <div *ngIf="error" class="alert alert-danger" role="alert">{{ error }} <button type="button" (click)="load()">Tải lại</button></div>
+            <div *ngIf="plan" class="text-center">
+                <h2>{{ plan.priceVnd | number }} đồng / {{ plan.days }} ngày</h2>
+                <p>Mua một lần, không tự động gia hạn. Còn hạn được cộng tiếp ngày VIP.</p>
+            </div>
+            <div *ngIf="account" class="alert" [class.alert-success]="account.vip" [class.alert-secondary]="!account.vip">
+                <strong>{{ account.legacyPermanent ? 'VIP không thời hạn — quyền cũ được giữ nguyên' : account.vip ? 'Đang sử dụng VIP' : 'Tài khoản thường' }}</strong>
+                <p *ngIf="account.expiresAt && !account.legacyPermanent">Hạn VIP: {{ account.expiresAt | date:'dd/MM/yyyy HH:mm' }}.</p>
+                <p>Trợ lý AI còn {{ account.chat.remaining }}/{{ account.chat.limit }} lượt hôm nay (giờ Việt Nam).
+                    Tóm tắt còn {{ account.summary.remaining }}/{{ account.summary.limit }} lượt trong 30 ngày gần nhất.</p>
+            </div>
+            <table class="benefit-table" *ngIf="plan">
                 <thead>
                     <tr>
                         <th>Tính năng</th>
@@ -17,26 +29,28 @@
                 </thead>
                 <tbody>
                     <tr>
-                        <td>AI tóm tắt cuộc họp</td>
-                        <td>❌ Không download file được</td>
-                        <td>✅ Cho phép dowload file tóm tắt</td>
+                        <td>Xuất tóm tắt và lời thoại AI</td>
+                        <td>Xem kết quả đã được cấp quyền</td>
+                        <td>✅ Xem và xuất Word/TXT</td>
                     </tr>
                     <tr>
-                        <td>Số người tham gia</td>
-                        <td>5 người</td>
-                        <td>✅ 100 người</td>
+                        <td>Trợ lý AI theo ghi chú</td>
+                        <td>{{ plan.freeChatDaily }} câu/ngày</td>
+                        <td>{{ plan.vipChatDaily }} câu/ngày</td>
                     </tr>
                     <tr>
                         <td>Thời lượng cuộc họp</td>
-                        <td>40 phút</td>
-                        <td>✅ Không giới hạn</td>
+                        <td>{{ plan.freeRoomMinutes }} phút</td>
+                        <td>{{ plan.vipRoomMinutes }} phút</td>
                     </tr>
 
                     <tr>
-                        <td>Chia sẻ màn hình HD</td>
-                        <td>❌ Chỉ 720p</td>
-                        <td>✅ Full HD 1080p</td>
+                        <td>Tạo tóm tắt từ bản ghi</td>
+                        <td>{{ plan.freeSummary30Days }} lượt/30 ngày</td>
+                        <td>{{ plan.vipSummary30Days }} lượt/30 ngày</td>
                     </tr>
+                    <tr><td>Camera</td><td colspan="2">Tối đa 720p, phụ thuộc thiết bị và đường truyền</td></tr>
+                    <tr><td>Phòng chờ, bảo mật, chat, ghi chú và xuất ghi chú/chat</td><td>Có</td><td>Có</td></tr>
 
                     <!-- <tr>
                         <td>Hỗ trợ kỹ thuật</td>
@@ -46,7 +60,10 @@
                 </tbody>
             </table>
             <div style="text-align: center; margin-top: 20px;">
-                <button (click)="payment()" class="upgrade-btn">Nâng cấp lên VIP</button>
+                <p>Hạn mức cá nhân còn phụ thuộc khả năng phục vụ AI chung. Lỗi xử lý không trừ lượt; câu trả lời thời gian hệ thống không trừ lượt.</p>
+                <button (click)="payment()" class="upgrade-btn" [disabled]="busy || loading || !plan || account?.legacyPermanent">
+                    {{ busy ? 'Đang tạo đơn…' : account?.legacyPermanent ? 'Bạn đã có VIP không thời hạn' : account?.vip ? 'Gia hạn VIP' : 'Nâng cấp lên VIP' }}
+                </button>
             </div>
         </div>
     </div>

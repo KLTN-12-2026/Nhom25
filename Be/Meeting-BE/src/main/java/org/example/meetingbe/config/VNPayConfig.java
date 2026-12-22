@@ -12,11 +12,7 @@ import java.util.*;
 
 @Component
 public class VNPayConfig {
-    public static String vnp_PayUrl = "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html";
-    public static String vnp_Returnurl = "http://localhost:4200/pages/components/result-pay";
-    public static String vnp_TmnCode = "Y6M3DYCI";
-    public static String vnp_HashSecret = "XVRWSUMRBFSKIGEWGLOZQHUIONZWSRSM";
-    public static String vnp_apiUrl = "https://sandbox.vnpayment.vn/merchant_webapi/api/transaction";
+    public static final String vnp_PayUrl = "https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html";
 
     public static String md5(String message) {
         String digest = null;
@@ -55,7 +51,7 @@ public class VNPayConfig {
     }
 
     //Util for VNPAY
-    public static String hashAllFields(Map fields) {
+    public static String hashAllFields(Map fields, String key) {
         List fieldNames = new ArrayList(fields.keySet());
         Collections.sort(fieldNames);
         StringBuilder sb = new StringBuilder();
@@ -72,7 +68,7 @@ public class VNPayConfig {
                 sb.append("&");
             }
         }
-        return hmacSHA512(vnp_HashSecret,sb.toString());
+        return hmacSHA512(key,sb.toString());
     }
 
     public static String hmacSHA512(final String key, final String data) {
@@ -82,7 +78,7 @@ public class VNPayConfig {
                 throw new NullPointerException();
             }
             final Mac hmac512 = Mac.getInstance("HmacSHA512");
-            byte[] hmacKeyBytes = key.getBytes();
+            byte[] hmacKeyBytes = key.getBytes(StandardCharsets.UTF_8);
             final SecretKeySpec secretKey = new SecretKeySpec(hmacKeyBytes, "HmacSHA512");
             hmac512.init(secretKey);
             byte[] dataBytes = data.getBytes(StandardCharsets.UTF_8);
@@ -94,7 +90,7 @@ public class VNPayConfig {
             return sb.toString();
 
         } catch (Exception ex) {
-            return "";
+            throw new IllegalStateException("VNPay signing failed", ex);
         }
     }
 

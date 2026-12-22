@@ -15,5 +15,4 @@ public interface IPaymentService {
     Double getTotalSpentByUser(Long userId);
     List<MonthlyTotalDTO> getRevenueByYear(int year);
     List<Integer> getAllYears();
-    Payment addNewPayment(String userName) throws MessagingException;
 }

@@ -56,7 +56,7 @@ public class WebSecurityConfig {
                         "/api/user/login", "/api/user/register", "/api/user/google", "/api/user/forgot-password",
                         "/api/user/verify-otp", "/api/page/addNewContact").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.PUT, "/api/user/resetPassword").permitAll()
-                .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/payment/vnpay-payment").permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/payment/vnpay-payment", "/api/payment/ipn").permitAll()
                 .requestMatchers("/signaling", "/signaling/**", "/ws", "/ws/**", "/error").permitAll()
                 .requestMatchers("/api/admin/**", "/api/page/**",
                         "/api/user/delete", "/api/user/count", "/api/user/count/**", "/api/user/vip",

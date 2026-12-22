@@ -11,7 +11,56 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 @Service
+@org.springframework.context.annotation.PropertySource(value="file:${user.home}/.dtu-meet/vnpay.properties", ignoreResourceNotFound=true)
 public class VNPayService {
+    private String terminal = "";
+    private String secret = "";
+    private String payUrl = "";
+    private boolean live;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configure(org.springframework.core.env.Environment env) {
+        String mode = env.getProperty("VNPAY_MODE", "disabled");
+        live = "live".equalsIgnoreCase(mode);
+        if (live) {
+            terminal = env.getProperty("VNPAY_LIVE_TMN_CODE", "").trim();
+            secret = env.getProperty("VNPAY_LIVE_HASH_SECRET", "").trim();
+            payUrl = env.getProperty("VNPAY_LIVE_PAY_URL", "").trim();
+            configuredReturnUrl = env.getProperty("VNPAY_LIVE_RETURN_URL", "").trim();
+            if (!payUrl.equals("https://pay.vnpay.vn/vpcpay.html")
+                    || !configuredReturnUrl.startsWith("https://")
+                    || terminal.equalsIgnoreCase(env.getProperty("VNPAY_TMN_CODE", "").trim())
+                    || secret.equals(env.getProperty("VNPAY_HASH_SECRET", ""))) {
+                secret = "";
+            }
+        } else if ("sandbox".equalsIgnoreCase(mode)) {
+            terminal = env.getProperty("VNPAY_TMN_CODE", "").trim();
+            secret = env.getProperty("VNPAY_HASH_SECRET", "").trim();
+            payUrl = VNPayConfig.vnp_PayUrl;
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${VNPAY_RETURN_URL:}")
+    private String configuredReturnUrl = "";
+    @org.springframework.beans.factory.annotation.Value("${PUBLIC_APP_URL:http://localhost:4200}")
+    private String publicAppUrl = "http://localhost:4200";
+
+    String returnUrl() {
+        String value = configuredReturnUrl.isBlank()
+                ? publicAppUrl.trim().replaceAll("/+$", "") + "/pages/components/result-pay"
+                : configuredReturnUrl.trim();
+        try {
+            java.net.URI uri = java.net.URI.create(value);
+            boolean local = "localhost".equalsIgnoreCase(uri.getHost()) || "127.0.0.1".equals(uri.getHost());
+            if (uri.getHost() == null || uri.getUserInfo() != null || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null || !("https".equalsIgnoreCase(uri.getScheme())
+                    || local && "http".equalsIgnoreCase(uri.getScheme()))) throw new IllegalArgumentException();
+            return value;
+        } catch (IllegalArgumentException error) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Cấu hình URL trả về VNPay không hợp lệ. Kiểm tra VNPAY_RETURN_URL hoặc PUBLIC_APP_URL.");
+        }
+    }
     public String createOrder(int total, String orderInfor){
         return createOrder(total, orderInfor, java.util.UUID.randomUUID().toString().replace("-", ""));
     }
@@ -20,7 +69,10 @@ public class VNPayService {
         String vnp_Command = "pay";
         String vnp_TxnRef = reference;
         String vnp_IpAddr = "127.0.0.1";
-        String vnp_TmnCode = VNPayConfig.vnp_TmnCode;
+        if (secret.isBlank() || terminal.isBlank() || payUrl.isBlank())
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "VNPay chưa sẵn sàng. Vui lòng liên hệ quản trị viên.");
+        String vnp_TmnCode = terminal;
         String orderType = "order-type";
 
         Map<String, String> vnp_Params = new HashMap<>();
@@ -37,12 +89,12 @@ public class VNPayService {
         String locate = "vn";
         vnp_Params.put("vnp_Locale", locate);
 
-//        urlReturn += VNPayConfig.vnp_Returnurl;
-        vnp_Params.put("vnp_ReturnUrl", VNPayConfig.vnp_Returnurl);
+        vnp_Params.put("vnp_ReturnUrl", returnUrl());
         vnp_Params.put("vnp_IpAddr", vnp_IpAddr);
 
         Calendar cld = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
         SimpleDateFormat formatter = new SimpleDateFormat("yyyyMMddHHmmss");
+        formatter.setTimeZone(cld.getTimeZone());
         String vnp_CreateDate = formatter.format(cld.getTime());
         vnp_Params.put("vnp_CreateDate", vnp_CreateDate);
 
@@ -78,37 +130,22 @@ public class VNPayService {
             }
         }
         String queryUrl = query.toString();
-        String vnp_SecureHash = VNPayConfig.hmacSHA512(VNPayConfig.vnp_HashSecret, hashData.toString());
+        String vnp_SecureHash = VNPayConfig.hmacSHA512(secret, hashData.toString());
         queryUrl += "&vnp_SecureHash=" + vnp_SecureHash;
-        String paymentUrl = VNPayConfig.vnp_PayUrl + "?" + queryUrl;
+        String paymentUrl = payUrl + "?" + queryUrl;
         return paymentUrl;
     }
 
     public int orderReturn(HttpServletRequest request) {
         if (request.getParameter("vnp_SecureHash") == null || request.getParameter("vnp_TxnRef") == null
                 || request.getParameter("vnp_Amount") == null) return -1;
-        Map fields = new HashMap();
-        for (Enumeration params = request.getParameterNames(); params.hasMoreElements(); ) {
-            String fieldName = (String) params.nextElement();
-            String fieldValue = request.getParameter(fieldName);
-            try {
-                fieldValue = URLEncoder.encode(fieldValue, StandardCharsets.US_ASCII.toString());
-            } catch (UnsupportedEncodingException e) {
-                e.printStackTrace();
-            }
-            if ((fieldValue != null) && (fieldValue.length() > 0)) {
-                fields.put(fieldName, fieldValue);
-            }
+        if (secret.isBlank() || terminal.isBlank() || !terminal.equals(request.getParameter("vnp_TmnCode"))) return -1;
+        Map<String,String> fields = new HashMap<>();
+        for (String name : request.getParameterMap().keySet()) {
+            if (request.getParameterValues(name).length != 1) return -1;
+            String value = request.getParameter(name);
+            if (value != null && !value.isEmpty()) fields.put(name, URLEncoder.encode(value, StandardCharsets.UTF_8));
         }
-
-        // Lấy userName từ vnp_OrderInfo
-        String orderInfo = request.getParameter("vnp_OrderInfo");
-        String userName = null;
-        if (orderInfo != null && orderInfo.contains("|userName=")) {
-            userName = orderInfo.split("\\|userName=")[1];
-            request.setAttribute("userName", userName); // Lưu userName vào request để sử dụng sau
-        }
-
         String vnp_SecureHash = request.getParameter("vnp_SecureHash");
         if (fields.containsKey("vnp_SecureHashType")) {
             fields.remove("vnp_SecureHashType");
@@ -116,8 +153,8 @@ public class VNPayService {
         if (fields.containsKey("vnp_SecureHash")) {
             fields.remove("vnp_SecureHash");
         }
-        String signValue = VNPayConfig.hashAllFields(fields);
-        if (signValue.equals(vnp_SecureHash)) {
+        String signValue = VNPayConfig.hashAllFields(fields, secret);
+        if (!signValue.isEmpty() && signValue.equalsIgnoreCase(vnp_SecureHash)) {
             if ("00".equals(request.getParameter("vnp_TransactionStatus"))
                     && "00".equals(request.getParameter("vnp_ResponseCode"))) {
                 return 1;

@@ -7,6 +7,27 @@ import java.time.LocalDateTime;
 
 @Entity
 public class Payment {
+    private Long amountVnd;
+    private String planCode;
+    private Integer planDays;
+    private String paymentState;
+    private LocalDateTime expiresAt;
+    private java.time.Instant completedAt;
+    @Column(unique=true, length=80) private String providerTransaction;
+    public Long getAmountVnd() { return amountVnd; }
+    public void setAmountVnd(Long value) { amountVnd=value; }
+    public String getPlanCode() { return planCode; }
+    public void setPlanCode(String value) { planCode=value; }
+    public Integer getPlanDays() { return planDays; }
+    public void setPlanDays(Integer value) { planDays=value; }
+    public String getPaymentState() { return paymentState==null?(Boolean.TRUE.equals(status)?"SUCCESS":"PENDING"):paymentState; }
+    public void setPaymentState(String value) { paymentState=value; }
+    public LocalDateTime getExpiresAt() { return expiresAt==null?createAt.plusMinutes(15):expiresAt; }
+    public void setExpiresAt(LocalDateTime value) { expiresAt=value; }
+    public java.time.Instant getCompletedAt() { return completedAt; }
+    public void setCompletedAt(java.time.Instant value) { completedAt=value; }
+    public String getProviderTransaction() { return providerTransaction; }
+    public void setProviderTransaction(String value) { providerTransaction=value; }
     @Column(unique = true, length = 40)
     private String reference;
     public String getReference() { return reference; }

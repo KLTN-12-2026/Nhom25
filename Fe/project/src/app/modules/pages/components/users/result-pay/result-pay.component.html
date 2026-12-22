@@ -1,4 +1,8 @@
 <app-navigation></app-navigation>
+<div class="container py-3" role="status"><p>{{ message }}</p>
+    <button type="button" class="btn btn-outline-danger" (click)="check()" [disabled]="loading">{{ loading ? 'Đang xác minh…' : 'Kiểm tra lại' }}</button>
+    <a routerLink="/pages/components/payment" class="ml-3">Xem gói và thời hạn VIP</a>
+</div>
 <div class="container" *ngIf="result">
     <div class="success-container">
         <div class="card">
@@ -13,7 +17,7 @@
         </div>
     </div>
 </div>
-<div class="container" *ngIf="!result">
+<div class="container" *ngIf="result === false && !loading">
     <div class="success-container">
         <div class="card">
             <div class="checkmark">
@@ -21,8 +25,8 @@
                 <path d="M14 27l8 8 16-16" />
             </svg>
             </div>
-            <div class="title">Thanh toán thất bại!</div>
-            <div class="message">Đã có lỗi xảy ra trong quá trình thanh toán. Vui lòng thử lại hoặc liên hệ hỗ trợ.</div>
+            <div class="title">Giao dịch chưa được xác nhận thành công</div>
+            <div class="message">{{ message }}</div>
             <a routerLink="/pages/components/home-main" class="btn-home">Quay lại trang chủ</a>
         </div>
     </div>

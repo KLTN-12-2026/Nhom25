@@ -34,6 +34,28 @@ public class PaymentController {
     private IUserService userService;
     @Autowired private org.example.meetingbe.security.AccountAccess access;
     @Autowired private org.example.meetingbe.service.payment.PaymentOrderService orders;
+    @Autowired private org.example.meetingbe.service.vip.VipPolicy policy;
+    @Autowired private IPaymentRepo paymentOrders;
+    public record Checkout(@jakarta.validation.constraints.NotBlank String planCode) {}
+    @PostMapping("/checkout")
+    public Map<String,String> checkout(@jakarta.validation.Valid @RequestBody Checkout body,org.springframework.security.core.Authentication auth) {
+        if(!org.example.meetingbe.service.vip.VipPolicy.PLAN.equals(body.planCode()))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"Gói VIP không tồn tại.");
+        return Map.of("redirectUrl",orders.begin(access.current(auth),"VIP"));
+    }
+    @GetMapping("/ipn")
+    public Map<String,String> ipn(HttpServletRequest request) {
+        try {var result=orders.process(request);return Map.of("RspCode",result.code(),"Message",result.message());}
+        catch(RuntimeException error){return Map.of("RspCode","99","Message","Temporary processing error");}
+    }
+    @GetMapping("/status")
+    public Map<String,Object> status(@RequestParam String reference,org.springframework.security.core.Authentication auth) {
+        Payment order=paymentOrders.findByReference(reference).orElseThrow(()->new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND));
+        access.own(auth,order.getUser().getId());
+        String state=order.getPaymentState();
+        if("PENDING".equals(state) && order.getExpiresAt().isBefore(java.time.LocalDateTime.now()))state="EXPIRED";
+        return Map.of("reference",reference,"state",state,"amountVnd",order.getAmountVnd()==null?order.getTotal().longValue():order.getAmountVnd());
+    }
 
     @GetMapping("/revenue")//Tong doanh thu
     public Double getTotalRevenue(){
@@ -65,12 +87,12 @@ public class PaymentController {
 
     @PostMapping("/submitOrder")
     public ResponseEntity<Map<String, String>> submidOrder(HttpServletRequest request,
-                                                           @RequestParam(value = "amount", defaultValue = "1000000") int orderTotal,
+                                                           @RequestParam(value = "amount", required=false) Integer orderTotal,
                                                            @RequestParam("orderInfo") String orderInfo,
                                                            @RequestParam("userName") String userName,
                                                            org.springframework.security.core.Authentication auth){
         userName = access.current(auth).getUserName();
-        if (orderTotal != 1000000 || orderInfo.length() > 200 || orderInfo.contains("|userName="))
+        if ((orderTotal != null && orderTotal.longValue() != policy.price) || orderInfo.length() > 200 || orderInfo.contains("|userName="))
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
                     "Thông tin gói thanh toán không hợp lệ.");
         String modifiedOrderInfo = orderInfo + "|userName=" + userName;
@@ -82,7 +104,7 @@ public class PaymentController {
 
     @GetMapping("/vnpay-payment")
     public ResponseEntity<Boolean> GetMapping(HttpServletRequest request) throws MessagingException {
-        return ResponseEntity.ok(orders.complete(request));
+        return ResponseEntity.ok(orders.confirmed(request));
     }
 
 }
