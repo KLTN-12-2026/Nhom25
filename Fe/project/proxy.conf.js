@@ -7,6 +7,7 @@ module.exports = [
     changeOrigin: true,
     ws: true,
     headers: { origin: 'http://localhost:4200' },
-    logLevel: 'warn'
+    logLevel: 'warn',
+    onError: require('./scripts/proxy-error')
   }
 ];
