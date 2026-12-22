@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /** Real HTTP, security filters and MySQL. Email and AI providers are mocked, never sent externally. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(properties={"VNPAY_MODE=sandbox","VNPAY_TMN_CODE=TEST1234","VNPAY_HASH_SECRET=integration-only"}, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SystemFlowsIntegrationTest {
     static final String SCHEMA = "nhom25_system_test_" + UUID.randomUUID().toString().replace("-", "");
@@ -42,6 +42,14 @@ class SystemFlowsIntegrationTest {
     @Autowired IMeetingRepo meetings;
     @Autowired IParticipantsRepo participants;
     @Autowired IPaymentRepo payments;
+    @Autowired IScheduleRepo schedules;
+    @Autowired org.example.meetingbe.service.vip.VipEntitlementService vip;
+    @Autowired org.example.meetingbe.service.vip.VipQuotaService quota;
+    @Autowired org.example.meetingbe.service.vip.VipPolicy vipPolicy;
+    @Autowired VipGrantRepository vipGrants;
+    @Autowired VipUsageRepository vipUsage;
+    @Autowired IMeetingSummariesRepo savedSummaries;
+    @Autowired org.example.meetingbe.service.meeting.MeetingRolesService roomRoles;
     @Autowired PasswordEncoder passwords;
     @Autowired JwtTokenProvider jwt;
     @MockBean MailRegister mail;
@@ -224,6 +232,33 @@ class SystemFlowsIntegrationTest {
         Map<String,Object> past = new HashMap<>(form); past.put("createAt", LocalDateTime.now().minusDays(1).toString());
         assertEquals(400, call("POST", "/api/schedule/submit", member, past).statusCode());
     }
+    @Test void scheduleRetryIsIdempotentAndRejectsDifferentPayload() throws Exception {
+        String requestId = UUID.randomUUID().toString();
+        Map<String,Object> form = new HashMap<>(Map.of("title", "Retry schedule", "email", "invite@example.test",
+                "createAt", LocalDateTime.now().plusDays(1).toString(), "requestId", requestId));
+        long before = meetings.count();
+        assertEquals(200, call("POST", "/api/schedule/submit", member, form).statusCode());
+        assertEquals(200, call("POST", "/api/schedule/submit", member, form).statusCode());
+        assertEquals(before + 1, meetings.count());
+        verify(mail, times(1)).sendSchedule(eq("invite@example.test"), eq("Retry schedule"), any(), anyString());
+        form.put("title", "Different schedule");
+        assertEquals(409, call("POST", "/api/schedule/submit", member, form).statusCode());
+        assertEquals(before + 1, meetings.count());
+    }
+    @Test void scheduleMailFailureRollsBackRoomAndAllowsRetry() throws Exception {
+        String requestId = UUID.randomUUID().toString();
+        Map<String,Object> form = Map.of("title", "Mail failure", "email", "failure@example.test",
+                "createAt", LocalDateTime.now().plusDays(1).toString(), "requestId", requestId);
+        long before = meetings.count();
+        doThrow(new jakarta.mail.MessagingException("Simulated delivery failure"))
+                .doNothing().when(mail).sendSchedule(eq("failure@example.test"), anyString(), any(), anyString());
+        assertTrue(call("POST", "/api/schedule/submit", member, form).statusCode() >= 500);
+        assertEquals(before, meetings.count());
+        assertTrue(schedules.findByRequestId(requestId).isEmpty());
+        assertEquals(200, call("POST", "/api/schedule/submit", member, form).statusCode());
+        assertEquals(before + 1, meetings.count());
+        assertTrue(schedules.findByRequestId(requestId).isPresent());
+    }
     @Test void paymentValidatesOwnerAmountAndRejectsUnsignedCallbacks() throws Exception {
         assertEquals(401, call("POST", "/api/payment/submitOrder?amount=1000000&orderInfo=test&userName=other", null, Map.of()).statusCode());
         assertEquals(400, call("POST", "/api/payment/submitOrder?amount=1&orderInfo=test&userName=other", member, Map.of()).statusCode());
@@ -232,20 +267,22 @@ class SystemFlowsIntegrationTest {
         assertFalse(Boolean.TRUE.equals(users.findById(member.getId()).orElseThrow().getVip()));
     }
     @Test void paymentReceiptIsBoundToOrderAndReplayDoesNotDuplicateRevenue() throws Exception {
-        JsonNode started = body(call("POST", "/api/payment/submitOrder?amount=1000000&orderInfo=QA&userName=" + other.getUserName(), member, Map.of()), 200);
+        JsonNode started = body(call("POST", "/api/payment/submitOrder?amount=49000&orderInfo=QA&userName=" + other.getUserName(), member, Map.of()), 200);
         Map<String,String> query = new HashMap<>();
         for (String part : URI.create(started.path("redirectUrl").asText()).getRawQuery().split("&")) {
             String[] kv = part.split("=", 2); query.put(kv[0], URLDecoder.decode(kv[1], StandardCharsets.UTF_8));
         }
         String ref = query.get("vnp_TxnRef");
-        Map<String,String> receipt = new HashMap<>(Map.of("vnp_TxnRef", ref, "vnp_Amount", "100000000",
+        Map<String,String> receipt = new HashMap<>(Map.of("vnp_TmnCode","TEST1234","vnp_TransactionNo","test-"+ref,"vnp_PayDate",LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")),"vnp_TxnRef", ref, "vnp_Amount", "4900000",
                 "vnp_TransactionStatus", "00", "vnp_ResponseCode", "00", "vnp_OrderInfo", "QA|userName=" + other.getUserName()));
         Map<String,String> encoded = new HashMap<>(); receipt.forEach((k,v) -> encoded.put(k, URLEncoder.encode(v, StandardCharsets.US_ASCII)));
-        receipt.put("vnp_SecureHash", org.example.meetingbe.config.VNPayConfig.hashAllFields(encoded));
+        receipt.put("vnp_SecureHash", org.example.meetingbe.config.VNPayConfig.hashAllFields(encoded,"integration-only"));
         String parameters = receipt.entrySet().stream().map(e -> e.getKey() + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
                 .collect(java.util.stream.Collectors.joining("&"));
         long before = payments.count();
-        assertEquals("true", call("GET", "/api/payment/vnpay-payment?" + parameters, null, null).body());
+        assertEquals("false", call("GET", "/api/payment/vnpay-payment?" + parameters, null, null).body());
+        assertFalse(users.findById(member.getId()).orElseThrow().getVip());
+        assertEquals("00",body(call("GET","/api/payment/ipn?"+parameters,null,null),200).path("RspCode").asText());
         assertEquals("true", call("GET", "/api/payment/vnpay-payment?" + parameters, null, null).body());
         assertEquals(before, payments.count());
         assertTrue(Boolean.TRUE.equals(users.findById(member.getId()).orElseThrow().getVip()));
@@ -258,6 +295,149 @@ class SystemFlowsIntegrationTest {
         assertEquals(200, call("GET", "/api/rewards/admin/rules", admin, null).statusCode());
         assertEquals(401, call("GET", "/api/meetingRecord/9999", null, null).statusCode());
         assertEquals(403, call("POST", "/api/client/streak/checkin/" + other.getUserName(), member, Map.of()).statusCode());
+    }
+    Payment checkout(User owner) throws Exception {
+        JsonNode result=body(call("POST","/api/payment/checkout",owner,Map.of("planCode","VIP_30_DAYS")),200);
+        String ref=null;
+        for(String part:URI.create(result.path("redirectUrl").asText()).getRawQuery().split("&")) {
+            String[] kv=part.split("=",2);
+            if(kv[0].equals("vnp_TxnRef"))ref=URLDecoder.decode(kv[1],StandardCharsets.UTF_8);
+            if(kv[0].equals("vnp_Amount"))assertEquals("4900000",kv[1]);
+        }
+        return payments.findByReference(ref).orElseThrow();
+    }
+    String receipt(Payment order,String responseCode,Long amount,LocalDateTime paid) {
+        Map<String,String> fields=new HashMap<>(Map.of("vnp_TxnRef",order.getReference(),"vnp_Amount",Long.toString(amount),
+            "vnp_ResponseCode",responseCode,"vnp_TransactionStatus",responseCode.equals("00")?"00":"02",
+            "vnp_TmnCode","TEST1234",
+            "vnp_TransactionNo","test-"+order.getReference(),
+            "vnp_PayDate",paid.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))));
+        Map<String,String> encoded=new HashMap<>();fields.forEach((k,v)->encoded.put(k,URLEncoder.encode(v,StandardCharsets.US_ASCII)));
+        fields.put("vnp_SecureHash",org.example.meetingbe.config.VNPayConfig.hashAllFields(encoded,"integration-only"));
+        return fields.entrySet().stream().map(e->e.getKey()+"="+URLEncoder.encode(e.getValue(),StandardCharsets.UTF_8)).collect(java.util.stream.Collectors.joining("&"));
+    }
+    @Test void vipCatalogueAndCheckoutUseServerPriceAndThirtyDaySnapshot() throws Exception {
+        var plan=body(call("GET","/api/vip/plan",member,null),200);
+        assertEquals(49000,plan.path("priceVnd").asLong());assertEquals(30,plan.path("days").asInt());
+        assertEquals(401,call("POST","/api/payment/checkout",null,Map.of("planCode","VIP_30_DAYS")).statusCode());
+        assertEquals(400,call("POST","/api/payment/checkout",member,Map.of("planCode","forged")).statusCode());
+        Payment order=checkout(member);assertEquals(49000L,order.getAmountVnd());assertEquals(30,order.getPlanDays());
+        assertEquals(403,call("GET","/api/payment/status?reference="+order.getReference(),other,null).statusCode());
+    }
+    @Test void legacyAndRewardVipArePreservedAndCountedInAdministration() throws Exception {
+        member.setVip(true);users.saveAndFlush(member);
+        assertTrue(body(call("GET","/api/vip/me",member,null),200).path("legacyPermanent").asBoolean());
+        assertEquals(409,call("POST","/api/payment/checkout",member,Map.of("planCode","VIP_30_DAYS")).statusCode());
+        other.setRewardVipExpiresAt(Instant.now().plus(Duration.ofDays(7)));users.saveAndFlush(other);
+        assertTrue(users.effectiveVip(Instant.now()).stream().anyMatch(u->u.getId().equals(other.getId())));
+        assertTrue(body(call("GET","/api/vip/me",other,null),200).path("vip").asBoolean());
+        other.setRewardVipExpiresAt(Instant.now().minusSeconds(1));users.saveAndFlush(other);
+        assertFalse(body(call("GET","/api/vip/me",other,null),200).path("vip").asBoolean());
+        assertTrue(users.findById(member.getId()).orElseThrow().isLegacyVip());
+    }
+    @Test void ipnAndReturnReplayGrantThirtyDaysOnce() throws Exception {
+        Payment order=checkout(member);long grants=vipGrants.count();
+        String receipt=receipt(order,"00",4900000L,LocalDateTime.now());
+        assertEquals("00",body(call("GET","/api/payment/ipn?"+receipt,null,null),200).path("RspCode").asText());
+        Instant expires=users.findById(member.getId()).orElseThrow().getVipExpiresAt();
+        assertTrue(expires.isAfter(Instant.now().plus(Duration.ofDays(29))));
+        assertFalse(users.findById(member.getId()).orElseThrow().isLegacyVip());
+        assertEquals("02",body(call("GET","/api/payment/ipn?"+receipt,null,null),200).path("RspCode").asText());
+        assertEquals("true",call("GET","/api/payment/vnpay-payment?"+receipt,null,null).body());
+        assertEquals(grants+1,vipGrants.count());assertEquals(expires,users.findById(member.getId()).orElseThrow().getVipExpiresAt());
+    }
+    @Test void concurrentCallbacksCannotExtendOnePurchaseTwice() throws Exception {
+        Payment order=checkout(member);String r=receipt(order,"00",4900000L,LocalDateTime.now());
+        ExecutorService pool=Executors.newFixedThreadPool(2);
+        try {
+            var first=pool.submit(()->call("GET","/api/payment/ipn?"+r,null,null));
+            var second=pool.submit(()->call("GET","/api/payment/ipn?"+r,null,null));
+            assertEquals(200,first.get(20,TimeUnit.SECONDS).statusCode());assertEquals(200,second.get(20,TimeUnit.SECONDS).statusCode());
+            assertTrue(users.findById(member.getId()).orElseThrow().getVipExpiresAt().isBefore(Instant.now().plus(Duration.ofDays(31))));
+            assertTrue(vipGrants.existsBySourceReference("payment:"+order.getReference()));
+        } finally {pool.shutdownNow();}
+    }
+    @Test void paymentAndRewardsAppendToExistingExpiryWithoutLosingDays() throws Exception {
+        Instant old=Instant.now().plus(Duration.ofDays(10));member.setRewardVipExpiresAt(old);users.saveAndFlush(member);
+        Payment order=checkout(member);String r=receipt(order,"00",4900000L,LocalDateTime.now());
+        assertEquals("00",body(call("GET","/api/payment/ipn?"+r,null,null),200).path("RspCode").asText());
+        User paid=users.findById(member.getId()).orElseThrow();
+        assertTrue(Math.abs(Duration.between(old.plus(Duration.ofDays(30)),paid.getEffectiveVipExpiresAt()).toMillis())<2);
+        vip.grant(member.getId(),7,"REWARD","test-reward:"+UUID.randomUUID());
+        assertTrue(Math.abs(Duration.between(old.plus(Duration.ofDays(37)),users.findById(member.getId()).orElseThrow().getEffectiveVipExpiresAt()).toMillis())<2);
+    }
+    @Test void concurrentDifferentPurchasesAddSixtyDays() throws Exception {
+        Payment first=checkout(member),second=checkout(member);
+        String r1=receipt(first,"00",4900000L,LocalDateTime.now()),r2=receipt(second,"00",4900000L,LocalDateTime.now());
+        ExecutorService pool=Executors.newFixedThreadPool(2);
+        try {
+            var a=pool.submit(()->call("GET","/api/payment/ipn?"+r1,null,null));
+            var b=pool.submit(()->call("GET","/api/payment/ipn?"+r2,null,null));
+            assertEquals("00",body(a.get(20,TimeUnit.SECONDS),200).path("RspCode").asText());
+            assertEquals("00",body(b.get(20,TimeUnit.SECONDS),200).path("RspCode").asText());
+            Instant expires=users.findById(member.getId()).orElseThrow().getEffectiveVipExpiresAt();
+            assertTrue(expires.isAfter(Instant.now().plus(Duration.ofDays(59))));
+            assertTrue(expires.isBefore(Instant.now().plus(Duration.ofDays(61))));
+        } finally {pool.shutdownNow();}
+    }
+    @Test void cancellationWrongAmountAndBadSignatureNeverGrantVip() throws Exception {
+        Payment order=checkout(member);
+        assertEquals("97",body(call("GET","/api/payment/ipn?vnp_TxnRef="+order.getReference()+"&vnp_Amount=4900000&vnp_SecureHash=bad",null,null),200).path("RspCode").asText());
+        assertEquals("04",body(call("GET","/api/payment/ipn?"+receipt(order,"00",1L,LocalDateTime.now()),null,null),200).path("RspCode").asText());
+        assertEquals("00",body(call("GET","/api/payment/ipn?"+receipt(order,"24",4900000L,LocalDateTime.now()),null,null),200).path("RspCode").asText());
+        assertEquals("CANCELLED",body(call("GET","/api/payment/status?reference="+order.getReference(),member,null),200).path("state").asText());
+        assertFalse(users.findById(member.getId()).orElseThrow().getVip());
+    }
+    @Test void delayedIpnUsesPaymentTimeRatherThanCallbackArrival() throws Exception {
+        Payment order=checkout(member);order.setCreateAt(LocalDateTime.now().minusMinutes(30));order.setExpiresAt(LocalDateTime.now().minusMinutes(15));payments.saveAndFlush(order);
+        assertEquals("00",body(call("GET","/api/payment/ipn?"+receipt(order,"00",4900000L,LocalDateTime.now().minusMinutes(20)),null,null),200).path("RspCode").asText());
+        assertTrue(users.findById(member.getId()).orElseThrow().getVip());
+    }
+    @Test void quotasPersistRefundFailuresAndIncreaseWithVip() throws Exception {
+        for(int i=0;i<3;i++)quota.finish(quota.reserve(member.getId(),"AI_CHAT"),true);
+        var exhausted=assertThrows(org.springframework.web.server.ResponseStatusException.class,()->quota.reserve(member.getId(),"AI_CHAT"));
+        assertEquals(429,exhausted.getStatusCode().value());
+        assertEquals(0,body(call("GET","/api/vip/me",member,null),200).path("chat").path("remaining").asInt());
+        quota.finish(quota.reserve(other.getId(),"SUMMARY"),false);
+        assertEquals(1,body(call("GET","/api/vip/me",other,null),200).path("summary").path("remaining").asInt());
+        quota.finish(quota.reserve(other.getId(),"SUMMARY"),true);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->quota.reserve(other.getId(),"SUMMARY"));
+        vip.grant(member.getId(),30,"PAYMENT","test:"+UUID.randomUUID());
+        assertEquals(12,body(call("GET","/api/vip/me",member,null),200).path("chat").path("remaining").asInt());
+    }
+    @Test void globalAiBudgetIsSharedAcrossUsersAndDoesNotDebitRejectedUser() {
+        int original=vipPolicy.globalDailyLimit;
+        try {
+            Instant since=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+            vipPolicy.globalDailyLimit=(int)vipUsage.used(null,null,since,Instant.now().minus(Duration.ofMinutes(10)))+1;
+            quota.finish(quota.reserve(member.getId(),"AI_CHAT"),true);
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,()->quota.reserve(other.getId(),"AI_CHAT"));
+            assertEquals(3,((Number)quota.view(other,"AI_CHAT").get("remaining")).intValue());
+        } finally {vipPolicy.globalDailyLimit=original;}
+    }
+    @Test void summaryExportRequiresBothVipAndMeetingAccess() throws Exception {
+        JsonNode room=room(member);long id=room.path("id").asLong();
+        MeetingSummaries summary=new MeetingSummaries();summary.setMeeting(meetings.findById(id).orElseThrow());
+        summary.setSummary("Nội dung kiểm thử");summary.setTranscript("Lời thoại");summary.setCreateAt(LocalDateTime.now());savedSummaries.saveAndFlush(summary);
+        String path="/api/meeting/"+id+"/summary/export?format=";
+        assertEquals(403,call("GET",path+"txt",member,null).statusCode());
+        member.setVipExpiresAt(Instant.now().plus(Duration.ofDays(1)));users.saveAndFlush(member);
+        var word=call("GET",path+"docx",member,null);assertEquals(200,word.statusCode());assertTrue(word.body().startsWith("PK"));
+        assertTrue(call("GET",path+"txt",member,null).body().contains("Nội dung kiểm thử"));
+        other.setVip(true);users.saveAndFlush(other);assertEquals(403,call("GET",path+"txt",other,null).statusCode());
+        member.setVipExpiresAt(Instant.now().minusSeconds(1));users.saveAndFlush(member);assertEquals(403,call("GET",path+"txt",member,null).statusCode());
+    }
+    @Test void roomDeadlineIsFrozenAtFirstJoinAndUsesCreatorsPlan() throws Exception {
+        JsonNode free=room(member);Meeting first=meetings.findById(free.path("id").asLong()).orElseThrow();
+        assertEquals(40,Duration.between(first.getSessionStartedAt(),first.getSessionDeadlineAt()).toMinutes());
+        other.setVipExpiresAt(Instant.now().plus(Duration.ofDays(1)));users.saveAndFlush(other);
+        JsonNode paid=room(other);Meeting second=meetings.findById(paid.path("id").asLong()).orElseThrow();
+        assertEquals(120,Duration.between(second.getSessionStartedAt(),second.getSessionDeadlineAt()).toMinutes());
+        other.setVipExpiresAt(Instant.now().minusSeconds(1));users.saveAndFlush(other);
+        assertEquals(120,Duration.between(second.getSessionStartedAt(),meetings.findById(second.getId()).orElseThrow().getSessionDeadlineAt()).toMinutes());
+        first.setSessionDeadlineAt(Instant.now().minusSeconds(1));meetings.saveAndFlush(first);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(roomRoles,"enforceDuration",first.getCode(),Instant.now());
+        assertNotNull(meetings.findById(first.getId()).orElseThrow().getEndTime());
     }
     @Test void notesExportsAiAndSummaryPersistenceUseAuthorizedMeeting() throws Exception {
         JsonNode meeting = room(member); String code = meeting.path("code").asText(); long id = meeting.path("id").asLong();

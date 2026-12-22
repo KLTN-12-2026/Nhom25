@@ -6,4 +6,5 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface IScheduleRepo extends JpaRepository<Schedule, Long> {
+    java.util.Optional<Schedule> findByRequestId(String requestId);
 }

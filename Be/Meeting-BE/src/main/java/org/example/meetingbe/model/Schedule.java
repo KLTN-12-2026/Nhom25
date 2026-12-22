@@ -6,6 +6,14 @@ import java.time.LocalDateTime;
 
 @Entity
 public class Schedule {
+    @Column(length = 64, unique = true)
+    private String requestId;
+    @Column(length = 64)
+    private String requestFingerprint;
+    public String getRequestId() { return requestId; }
+    public void setRequestId(String requestId) { this.requestId = requestId; }
+    public String getRequestFingerprint() { return requestFingerprint; }
+    public void setRequestFingerprint(String requestFingerprint) { this.requestFingerprint = requestFingerprint; }
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

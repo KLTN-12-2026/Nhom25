@@ -18,6 +18,8 @@ export class HomeMainComponent {
   meetingCode: string = '';
   hostId: any
   creating = false;
+  scheduling = false;
+  private scheduleRequest: { payload: string, id: string };
   scheduleForm: FormGroup;
   creatingForm: FormGroup
   scheduleDto: ScheduleDto = null;
@@ -30,8 +32,8 @@ export class HomeMainComponent {
     private scheduleService: ScheduleService
   ) {
     this.scheduleForm = new FormGroup({
-      title: new FormControl('',[Validators.required]),
-      email: new FormControl('',[Validators.required]),
+      title: new FormControl('',[Validators.required, Validators.maxLength(50)]),
+      email: new FormControl('',[Validators.required, Validators.email]),
       createAt: new FormControl('',[Validators.required])
     })
    }
@@ -52,7 +54,7 @@ export class HomeMainComponent {
     this.Load();
 
     this.creatingForm = new FormGroup({
-      title: new FormControl('', Validators.required),
+      title: new FormControl('', [Validators.required, Validators.maxLength(50)]),
     })
   }
 
@@ -70,6 +72,12 @@ export class HomeMainComponent {
       (error.status === 0 ? 'Không kết nối được backend.' : 'Không thể tạo phòng họp. Vui lòng thử lại.'));
   }
 
+  private closeModal(id: string) {
+    const modal = (window as any).bootstrap?.Modal;
+    const element = document.getElementById(id);
+    if (modal && element) modal.getInstance(element)?.hide();
+  }
+
   createRoom() {
   if (this.creating) return;
   if (!this.jwtService.verifyToken()) {
@@ -78,7 +86,7 @@ export class HomeMainComponent {
   }
   if (this.creatingForm.invalid || !this.creatingForm.get('title')?.value?.trim()) {
     this.creatingForm.markAllAsTouched();
-    this.toastr.error('Vui lòng nhập tiêu đề cuộc họp.');
+    this.toastr.error('Tiêu đề cuộc họp phải có từ 1 đến 50 ký tự.');
     return;
   }
   const token = this.jwtService.getToken();
@@ -91,6 +99,7 @@ export class HomeMainComponent {
     }),
     finalize(() => this.creating = false)
   ).subscribe(meeting => {
+    this.closeModal('createMeetingModal');
     this.router.navigate([`/pages/components/meeting-room/${meeting.code}`]);
   }, error => {
     // A late response from an older session must not clear a newer login.
@@ -101,8 +110,18 @@ export class HomeMainComponent {
 
   joinMeeting() {
     try {
-      const url = new URL(this.meetingCode.trim());
-      window.location.href = url.href;
+      const value = this.meetingCode.trim();
+      let code = value;
+      if (!/^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*$/.test(value)) {
+        const url = new URL(value);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error();
+        const match = url.pathname.match(/^\/pages\/components\/meeting-room\/([a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*)\/?$/);
+        if (!match) throw new Error();
+        code = match[1];
+      }
+      if (code.length > 64) throw new Error();
+      this.closeModal('joinMeetingModal');
+      this.router.navigate(['/pages/components/meeting-room', code]);
     } catch (err) {
       this.toastr.error('Đường link phòng không tồn tại!', 'Error');
     }
@@ -115,13 +134,31 @@ export class HomeMainComponent {
   }
 
   submitSchedule(){
-    this.scheduleDto = this.scheduleForm.value;
+    if (this.scheduling) return;
+    const value = this.scheduleForm.value;
+    const date = new Date(value.createAt).getTime();
+    if (this.scheduleForm.invalid || !value.title?.trim() || !isFinite(date) || date <= Date.now()) {
+      this.scheduleForm.markAllAsTouched();
+      this.toastr.error('Nhập tiêu đề tối đa 50 ký tự, email hợp lệ và thời điểm trong tương lai.');
+      return;
+    }
+    const payload = JSON.stringify({title: value.title.trim(), email: value.email.trim(), createAt: value.createAt});
+    if (!this.scheduleRequest || this.scheduleRequest.payload !== payload) {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      this.scheduleRequest = {payload, id: Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('')};
+    }
+    this.scheduleDto = {...JSON.parse(payload), requestId: this.scheduleRequest.id};
     this.scheduleDto.userName = localStorage.getItem("Name_key") || '';
-    this.scheduleService.submit(this.scheduleDto).subscribe(
+    this.scheduling = true;
+    this.scheduleService.submit(this.scheduleDto).pipe(finalize(() => this.scheduling = false)).subscribe(
       next => {
         this.toastr.success(next.message);
         this.scheduleForm.reset();
-      }
+        this.scheduleRequest = null;
+        this.closeModal('scheduleMeetingModal');
+      }, error => this.toastr.error(error.error?.message || error.error?.detail ||
+        'Không thể lên lịch cuộc họp. Dữ liệu đã được giữ lại; vui lòng thử lại.')
     )
   }
 

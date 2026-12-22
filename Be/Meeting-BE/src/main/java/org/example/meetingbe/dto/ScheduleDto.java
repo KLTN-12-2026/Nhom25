@@ -3,6 +3,10 @@ package org.example.meetingbe.dto;
 import java.time.LocalDateTime;
 
 public class ScheduleDto {
+    @jakarta.validation.constraints.Pattern(regexp = "[a-zA-Z0-9-]{16,64}")
+    private String requestId;
+    public String getRequestId() { return requestId; }
+    public void setRequestId(String requestId) { this.requestId = requestId; }
     @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Email
     private String email;
     @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 50)

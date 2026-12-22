@@ -64,11 +64,14 @@
                 <div class="modal-body">
                     <input type="text" class="form-control border-danger-subtle" formControlName="title"
                         name="meetingTitle" placeholder="Nhập tiêu đề cuộc họp" />
+                    <div class="text-danger" *ngIf="creatingForm.get('title').invalid && creatingForm.get('title').touched">
+                        Tiêu đề phải có từ 1 đến 50 ký tự.
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-light" data-bs-dismiss="modal"
                         style="color: #c2363f;">Hủy</button>
-                    <button type="submit" class="btn btn-danger" data-bs-dismiss="modal" [disabled]="creating"
+                    <button type="submit" class="btn btn-danger" [disabled]="creating"
                         style="background-color: #c2363f;">Tạo phòng</button>
                 </div>
             </form>
@@ -90,11 +93,11 @@
             </div>
             <div class="modal-body">
                 <input type="text" class="form-control border-danger-subtle" [(ngModel)]="meetingCode"
-                    placeholder="Nhập đường link phòng" />
+                    placeholder="Nhập mã hoặc liên kết cuộc họp" />
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-light" data-bs-dismiss="modal" style="color: #c2363f;">Hủy</button>
-                <button type="button" class="btn btn-danger" data-bs-dismiss="modal" style="background-color: #c2363f;"
+                <button type="button" class="btn btn-danger" style="background-color: #c2363f;"
                     (click)="joinMeeting()">Tham gia</button>
             </div>
         </div>
@@ -145,7 +148,7 @@
 
       <div class="modal-footer">
         <button type="button" class="btn btn-light" data-bs-dismiss="modal" style="color: #c2363f;">Hủy</button>
-        <button type="submit" class="btn btn-danger" data-bs-dismiss="modal" style="background-color: #c2363f;">Tạo phòng</button>
+        <button type="submit" class="btn btn-danger" [disabled]="scheduling" style="background-color: #c2363f;">{{ scheduling ? 'Đang lên lịch…' : 'Lên lịch' }}</button>
       </div>
     </form>
     </div>
